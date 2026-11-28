@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Flashiora — AI-Powered Study Flashcard Generator & Quiz Engine with Spaced Repetition">
+  <title>Dashboard — Flashiora</title>
+  
+  <!-- CSS Stylesheets -->
+  <link rel="stylesheet" href="css/variables.css">
+  <link rel="stylesheet" href="css/main.css">
+  <style>
+    /* Dashboard-specific helper styles */
+    .hero-banner {
+      background: linear-gradient(135deg, rgba(79, 70, 229, 0.08) 0%, rgba(6, 182, 212, 0.08) 100%);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-xl);
+      padding: 2.5rem;
+      margin-bottom: 2.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1.5rem;
+    }
+
+    .hero-text h1 {
+      font-size: 2.1rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .hero-stats-row {
+      display: flex;
+      gap: 1.25rem;
+      flex-wrap: wrap;
+    }
+
+    .stat-badge-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      padding: 1rem 1.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .stat-icon {
+      font-size: 1.75rem;
+    }
+
+    /* PDF Dropzone */
+    .upload-zone {
+      border: 2px dashed var(--border-color);
+      border-radius: var(--radius-xl);
+      padding: 3rem 2rem;
+      text-align: center;
+      background: var(--bg-card);
+      transition: all var(--transition-normal);
+      cursor: pointer;
+      margin-bottom: 2.5rem;
+      position: relative;
+    }
+
+    .upload-zone:hover, .upload-zone.dragover {
+      border-color: var(--primary);
+      background: var(--primary-light);
+      transform: translateY(-2px);
+    }
+
+    .upload-icon {
+      font-size: 3rem;
+      margin-bottom: 1rem;
+      display: inline-block;
+    }
+
+    /* Study Modes Grid */
+    .modes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1.5rem;
+      margin-bottom: 3rem;
+    }
+
+    .mode-card {
+      background: var(--bg-card);
+      border: 1.5px solid var(--border-color);
+      border-radius: var(--radius-xl);
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: var(--shadow-md);
+      transition: all var(--transition-normal);
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .mode-card:hover {
+      border-color: var(--primary);
+      transform: translateY(-4px);
+      box-shadow: var(--shadow-xl);
+    }
+
+    .mode-icon-circle {
+      width: 3.5rem;
+      height: 3.5rem;
+      border-radius: var(--radius-lg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.75rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .deck-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 1.25rem;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navigation Bar -->
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="index.html" class="nav-brand">
+        <span class="brand-icon"><img src="assets/flashiora-64.png" alt="Flashiora Logo"></span>
+        <span>Flashiora</span>
+      </a>
+
+      <!-- Desktop Nav Links -->
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="index.html" class="nav-link active">Dashboard</a></li>
+          <li><a href="flashcards.html" class="nav-link">Flashcards</a></li>
+          <li><a href="quiz.html" class="nav-link">AI Quiz</a></li>
+          <li><a href="reader.html" class="nav-link">PDF Reader</a></li>
+          <li><a href="battle.html" class="nav-link">1v1 Battle</a></li>
+        </ul>
+      </nav>
+
+      <!-- Right Action Items -->
+      <div class="nav-actions">
+        <button id="theme-toggle-btn" class="theme-toggle-btn" title="Toggle Light/Dark Theme">🌙</button>
+        <a href="auth.html" class="user-profile-menu">
+          <div class="user-avatar">AT</div>
+          <span>Alex Turner</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="main-content">
+    <div class="container">
+      
+      <!-- Welcome Hero Section -->
+      <section class="hero-banner">
+        <div class="hero-text">
+          <h1>Hello, Alex! Ready to Study? 🚀</h1>
+          <p>SuperMemo (SM-2) has scheduled <strong>14 flashcards</strong> for optimal memory retention today.</p>
+        </div>
+
+        <div class="hero-stats-row">
+          <div class="stat-badge-card">
+            <span class="stat-icon">📅</span>
+            <div>
+              <div class="stat-label">Due Today</div>
+              <div class="stat-value">14 Cards</div>
+            </div>
+          </div>
+          <div class="stat-badge-card">
+            <span class="stat-icon">🎯</span>
+            <div>
+              <div class="stat-label">Quiz Mastery</div>
+              <div class="stat-value">84%</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Consistency & Streak Tracker (Active Green / Inactive White / Tomorrow / Week / Month) -->
+      <section aria-labelledby="streak-tracker-heading">
+        <h2 id="streak-tracker-heading" class="sr-only">Study Consistency &amp; Streak Tracker</h2>
+        <div id="streak-tracker-container" data-scope="month"></div>
+      </section>
+
+      <!-- Section: Drag & Drop PDF Ingestion -->
+      <section aria-labelledby="upload-heading">
+        <div class="upload-zone" id="pdf-dropzone">
+          <input type="file" id="pdf-file-input" accept=".pdf,.txt" style="display: none;">
+          <span class="upload-icon">📄</span>
+          <h2 id="upload-heading" style="font-size: 1.35rem; margin-bottom: 0.5rem;">Upload Study Material (PDF or Text)</h2>
+          <p style="margin-bottom: 1.25rem;">Drag & drop your lecture slides or syllabus, or click to browse files</p>
+          <button type="button" id="btn-browse-pdf" class="btn btn-primary">
+            <span>Choose PDF File</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Section: Study Modes Grid -->
+      <section aria-labelledby="modes-heading" style="margin-bottom: 3rem;">
+        <h2 id="modes-heading" style="margin-bottom: 1.25rem;">Choose Study Mode</h2>
+        
+        <div class="modes-grid">
+          
+          <!-- Mode 1: Flashcards -->
+          <a href="flashcards.html" class="mode-card">
+            <div>
+              <div class="mode-icon-circle" style="background: var(--primary-light); color: var(--primary);">🎴</div>
+              <span class="badge badge-primary" style="margin-bottom: 0.5rem;">Active Recall</span>
+              <h3 style="margin-bottom: 0.5rem;">Smart Flashcards</h3>
+              <p>Type your answer before flipping. AI evaluates meaning & calculates SM-2 spaced repetition.</p>
+            </div>
+            <div style="margin-top: 1.5rem; font-weight: 700; color: var(--primary); display: flex; align-items: center; gap: 0.3rem;">
+              <span>Start Review</span>
+              <span>→</span>
+            </div>
+          </a>
+
+          <!-- Mode 2: Dynamic Quiz -->
+          <a href="quiz.html" class="mode-card">
+            <div>
+              <div class="mode-icon-circle" style="background: var(--secondary-light); color: var(--secondary);">📝</div>
+              <span class="badge badge-secondary" style="margin-bottom: 0.5rem;">Custom MCQs</span>
+              <h3 style="margin-bottom: 0.5rem;">AI Quiz Generator</h3>
+              <p>Choose 5, 10, or 20 MCQs from your notes. Get a Result Card with AI "Explain Why" on wrong answers.</p>
+            </div>
+            <div style="margin-top: 1.5rem; font-weight: 700; color: var(--secondary); display: flex; align-items: center; gap: 0.3rem;">
+              <span>Take Quiz</span>
+              <span>→</span>
+            </div>
+          </a>
+
+          <!-- Mode 3: Multi-Language Reader -->
+          <a href="reader.html" class="mode-card">
+            <div>
+              <div class="mode-icon-circle" style="background: rgba(139, 92, 246, 0.15); color: var(--accent-purple);">🌐</div>
+              <span class="badge" style="background: rgba(139, 92, 246, 0.15); color: var(--accent-purple); margin-bottom: 0.5rem;">Multilingual</span>
+              <h3 style="margin-bottom: 0.5rem;">PDF Explainer</h3>
+              <p>Read explanations in Urdu, Hindi, Spanish, or English. Interactive Q&A chat for complex topics.</p>
+            </div>
+            <div style="margin-top: 1.5rem; font-weight: 700; color: var(--accent-purple); display: flex; align-items: center; gap: 0.3rem;">
+              <span>Open Reader</span>
+              <span>→</span>
+            </div>
+          </a>
+
+          <!-- Mode 4: 1v1 Battle -->
+          <a href="battle.html" class="mode-card">
+            <div>
+              <div class="mode-icon-circle" style="background: rgba(236, 72, 153, 0.15); color: var(--accent-pink);">⚔️</div>
+              <span class="badge" style="background: rgba(236, 72, 153, 0.15); color: var(--accent-pink); margin-bottom: 0.5rem;">Multiplayer</span>
+              <h3 style="margin-bottom: 0.5rem;">1v1 Quiz Battle</h3>
+              <p>Share a 6-digit Room Code with your friend. Race against the clock with live score bars!</p>
+            </div>
+            <div style="margin-top: 1.5rem; font-weight: 700; color: var(--accent-pink); display: flex; align-items: center; gap: 0.3rem;">
+              <span>Battle Room</span>
+              <span>→</span>
+            </div>
+          </a>
+
+        </div>
+      </section>
+
+      <!-- Section: User's Actual Uploaded Study Decks (No Hardcoded Dummy Cards) -->
+      <section aria-labelledby="decks-heading">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+          <h2 id="decks-heading">Your Uploaded Decks</h2>
+          <button id="btn-create-deck-top" class="btn btn-outline btn-sm">+ Upload Notes</button>
+        </div>
+
+        <!-- Rendered dynamically from user uploads (No extra dummy cards) -->
+        <div id="user-decks-container" class="deck-list"></div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- Footer -->
+  <footer class="footer">
+    <div class="container footer-content">
+      <div>
+        <strong>Flashiora</strong> — Intelligent Active Recall & Multi-Language LMS
+      </div>
+      <div>
+        <span>Built with Semantic HTML5, CSS3 & Vanilla JavaScript</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/supabase-client.js"></script>
+  <script src="js/theme.js"></script>
+  <script src="js/streak.js"></script>
+  <script src="js/auth-guard.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const fileInput = document.getElementById('pdf-file-input');
+      const browseBtn = document.getElementById('btn-browse-pdf');
+      const dropzone = document.getElementById('pdf-dropzone');
+      const decksContainer = document.getElementById('user-decks-container');
+      const topCreateBtn = document.getElementById('btn-create-deck-top');
+
+      // 1. Auth Gating for Uploading Files
+      browseBtn?.addEventListener('click', () => {
+        if (!FlashioraAuth.requireAuth('upload study documents')) return;
+        fileInput.click();
+      });
+
+      topCreateBtn?.addEventListener('click', () => {
+        if (!FlashioraAuth.requireAuth('create and upload study decks')) return;
+        fileInput.click();
+      });
+
+      // Drag and drop auth check
+      dropzone?.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.classList.add('drag-over');
+      });
+
+      dropzone?.addEventListener('dragleave', () => {
+        dropzone.classList.remove('drag-over');
+      });
+
+      dropzone?.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('drag-over');
+        if (!FlashioraAuth.requireAuth('upload study documents')) return;
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          handleFileUpload(e.dataTransfer.files[0]);
+        }
+      });
+
+      fileInput?.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          handleFileUpload(e.target.files[0]);
+        }
+      });
+
+      // 2. Upload Handler
+      async function handleFileUpload(file) {
+        if (browseBtn) {
+          browseBtn.disabled = true;
+          browseBtn.innerHTML = '<span>Extracting & Analyzing PDF...</span><span class="spinner-inline">⏳</span>';
+        }
+
+        const formData = new FormData();
+        formData.append('pdf', file);
+
+        try {
+          const res = await fetch('/api/upload', {
+            method: 'POST',
+            body: formData
+          });
+
+          const data = await res.json();
+          if (data.success) {
+            // Save deck to Supabase Cloud Database (Module C: SM2Engine)
+            if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
+              try {
+                await window.FlashioraSupabase.SM2Engine.createDeck({
+                  title: file.name.replace(/\.[^/.]+$/, ""),
+                  subject: 'Uploaded Study Notes',
+                  description: `Uploaded from ${file.name} (${data.pages || 1} pages, ${data.charCount || 0} characters)`,
+                  sourceFileName: file.name,
+                  charCount: data.charCount || 0,
+                  pageCount: data.pages || 1,
+                  rawText: data.text || ''
+                });
+              } catch (cloudErr) {
+                console.warn('Could not save uploaded deck to Supabase:', cloudErr);
+              }
+            }
+
+            // Log activity in streak tracker
+            if (window.FlashioraTracker && typeof window.FlashioraTracker.logActivity === 'function') {
+              window.FlashioraTracker.logActivity('deck_upload');
+            }
+
+            await renderUserDecks();
+            alert(`🎉 Success! "${file.name}" uploaded and synced to Supabase Cloud. You can now practice Active Recall Flashcards or take AI Quizzes on this document.`);
+          } else {
+            alert(`Upload failed: ${data.error}`);
+          }
+        } catch (err) {
+          console.error(err);
+          alert('Upload failed. Please ensure the Flashiora server is running.');
+        } finally {
+          if (browseBtn) {
+            browseBtn.disabled = false;
+            browseBtn.innerHTML = '<span>Choose PDF File</span>';
+          }
+        }
+      }
+
+      // 3. Render User Decks Dynamically from Supabase Cloud Database
+      async function renderUserDecks() {
+        decksContainer.innerHTML = `
+          <div style="grid-column: 1 / -1; text-align: center; padding: 2rem; color: var(--text-secondary);">
+            <div class="spinner" style="margin: 0 auto 0.75rem; width: 28px; height: 28px; border: 3px solid rgba(99,102,241,0.2); border-top-color: var(--primary-color); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
+            <p>Fetching your study decks from Supabase Cloud Database...</p>
+          </div>
+        `;
+
+        let savedDecks = [];
+
+        try {
+          if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
+            savedDecks = await window.FlashioraSupabase.SM2Engine.getDecks();
+          }
+        } catch (err) {
+          console.warn('Could not fetch decks from Supabase:', err);
+        }
+
+        if (!savedDecks || savedDecks.length === 0) {
+          decksContainer.innerHTML = `
+            <div style="grid-column: 1 / -1; background: var(--bg-card); border: 2px dashed var(--border-color); border-radius: var(--radius-xl); padding: 3rem 2rem; text-align: center;">
+              <span style="font-size: 3rem; display: block; margin-bottom: 0.75rem;">📁</span>
+              <h3 style="font-size: 1.25rem; margin-bottom: 0.5rem;">No Study Materials Uploaded Yet</h3>
+              <p style="color: var(--text-muted); max-width: 500px; margin: 0 auto 1.5rem;">
+                Upload a lecture PDF or notes above to generate your customized AI Flashcards, quizzes, and 1v1 battle arena decks in Supabase Cloud!
+              </p>
+              <button class="btn btn-outline" onclick="document.getElementById('btn-browse-pdf').click()">
+                <span>Upload Your First Document</span>
+              </button>
+            </div>
+          `;
+          return;
+        }
+
+        decksContainer.innerHTML = '';
+        savedDecks.forEach(deck => {
+          const cardEl = document.createElement('div');
+          cardEl.className = 'card';
+          cardEl.innerHTML = `
+            <div class="card-header">
+              <span class="badge badge-success">${deck.subject || 'Active Document'}</span>
+              <span style="font-size: 0.85rem; color: var(--text-muted);">${deck.page_count || 1} Page(s)</span>
+            </div>
+            <h3 style="margin-bottom: 0.4rem;">${deck.title}</h3>
+            <p style="font-size: 0.88rem; margin-bottom: 1.25rem; color: var(--text-secondary);">
+              ${deck.source_file_name ? `File: <code>${deck.source_file_name}</code>` : (deck.description || 'Custom Study Deck')}
+            </p>
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+              <a href="flashcards.html" class="btn btn-primary btn-sm" style="flex: 1; text-align: center;">Study Cards</a>
+              <a href="quiz.html" class="btn btn-outline btn-sm">Take Quiz</a>
+              <button type="button" class="btn btn-outline btn-sm btn-delete-deck" title="Delete deck from Supabase" style="color: #ef4444; border-color: rgba(239,68,68,0.3); padding: 0.35rem 0.65rem;">
+                🗑️
+              </button>
+            </div>
+          `;
+
+          // Handle deck deletion
+          cardEl.querySelector('.btn-delete-deck')?.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (confirm(`Delete deck "${deck.title}" and all its flashcards from Supabase Cloud?`)) {
+              try {
+                await window.FlashioraSupabase.SM2Engine.deleteDeck(deck.id);
+                cardEl.remove();
+                if (decksContainer.children.length === 0) {
+                  renderUserDecks();
+                }
+              } catch (err) {
+                alert('Failed to delete deck: ' + err.message);
+              }
+            }
+          });
+
+          decksContainer.appendChild(cardEl);
+        });
+      }
+
+      renderUserDecks();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+# ===================================================================
+# Flashiora — Git Ignore Configuration
+# ===================================================================
+
+# 1. Environment Variables & Secret API Keys (CRITICAL - NEVER COMMIT!)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+server/.env
+*.env
+
+# 2. Node Dependencies
+node_modules/
+server/node_modules/
+*/node_modules/
+
+# 3. Logs and Diagnostic Dumps
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 4. OS-specific Files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+
+# 5. IDE & Editor Directories
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# 6. Build / Temporary Uploads & Next.js cache (if any)
+.next/
+out/
+build/
+dist/
+temp/
+tmp/
+uploads/
+
+# 7. Old boilerplate template folder (optional / archive)
+ai-flashcard-generator-project/

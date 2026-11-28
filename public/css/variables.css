@@ -1,0 +1,127 @@
+/* ===================================================================
+   VARIABLES.CSS — Flashiora Brand Design System Tokens
+   Fonts: Manrope (Display/Headings), DM Sans (Body/UI)
+   Palette: Forest & Meadow Green, Soft Lavender, Warm Cream
+   =================================================================== */
+
+:root {
+  /* Color Palette - Light Mode */
+  --bg-primary: #f7f8f5;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #f4f6f1;
+  --bg-card: #ffffff;
+  --bg-card-hover: #eef2e8;
+  --bg-glass: rgba(255, 255, 255, 0.88);
+
+  /* Border & Dividers */
+  --border-color: #e9ebe6;
+  --border-focus: #4f7732;
+
+  /* Typography Colors */
+  --text-primary: #252922;
+  --text-secondary: #4a5046;
+  --text-muted: #858a80;
+  --text-inverse: #ffffff;
+
+  /* Flashiora Brand Colors */
+  --primary: #4f7732;               /* Forest Green */
+  --primary-hover: #3d5d27;
+  --primary-light: #edf5e5;          /* Meadow Green Tint */
+  --primary-glow: rgba(146, 198, 90, 0.35);
+
+  --secondary: #92c65a;             /* Lime / Meadow Green */
+  --secondary-hover: #7aaa47;
+  --secondary-light: #f4f8ee;
+
+  --accent-purple: #9581d4;          /* Soft Lavender */
+  --accent-purple-light: #f0edfa;
+  --accent-orange: #e3a46b;          /* Warm Amber */
+  --accent-orange-light: #fbf0e7;
+
+  /* Status Colors */
+  --success: #4f7732;
+  --success-bg: #edf5e5;
+  --success-border: #c8dfb2;
+
+  --warning: #e3a46b;
+  --warning-bg: #fbf0e7;
+  --warning-border: #f5d4b8;
+
+  --danger: #e05c4b;
+  --danger-bg: #fdf0ee;
+  --danger-border: #f8c9c3;
+
+  --info: #9581d4;
+  --info-bg: #f0edfa;
+
+  /* Shadows */
+  --shadow-sm: 0 2px 8px rgba(31, 39, 27, 0.06);
+  --shadow-md: 0 8px 32px rgba(31, 39, 27, 0.08);
+  --shadow-lg: 0 20px 60px rgba(31, 39, 27, 0.12);
+  --shadow-xl: 0 25px 80px rgba(31, 39, 27, 0.16);
+  --shadow-glow: 0 0 24px var(--primary-glow);
+
+  /* Border Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+
+  /* Transitions */
+  --transition-fast: 0.15s ease;
+  --transition-normal: 0.25s ease;
+  --transition-slow: 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Fonts */
+  --font-sans: 'DM Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-heading: 'Manrope', 'DM Sans', system-ui, sans-serif;
+}
+
+/* ===================================================================
+   DARK THEME OVERRIDES
+   =================================================================== */
+[data-theme="dark"] {
+  --bg-primary: #141716;
+  --bg-secondary: #1c2019;
+  --bg-tertiary: #232822;
+  --bg-card: #1c2019;
+  --bg-card-hover: #2a3028;
+  --bg-glass: rgba(28, 32, 25, 0.88);
+
+  --border-color: #2e3430;
+  --border-focus: #92c65a;
+
+  --text-primary: #e8ebe4;
+  --text-secondary: #b8bcb4;
+  --text-muted: #8a8f85;
+  --text-inverse: #141716;
+
+  --primary: #92c65a;
+  --primary-hover: #a8d575;
+  --primary-light: #1f2d18;
+  --primary-glow: rgba(146, 198, 90, 0.45);
+
+  --secondary: #7aaa47;
+  --secondary-hover: #92c65a;
+  --secondary-light: rgba(146, 198, 90, 0.15);
+
+  --accent-purple-light: #252038;
+  --accent-orange-light: #2e2218;
+
+  --success-bg: #1f2d18;
+  --success-border: #3b5329;
+
+  --warning-bg: #2e2218;
+  --warning-border: #523a23;
+
+  --danger-bg: #2e1a18;
+  --danger-border: #522723;
+
+  --info-bg: #252038;
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 32px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.45);
+  --shadow-xl: 0 25px 80px rgba(0, 0, 0, 0.55);
+}

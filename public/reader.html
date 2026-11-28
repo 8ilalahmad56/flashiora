@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Flashiora Multi-Language AI PDF Explainer and Interactive Document Reader">
+  <title>Multilingual PDF Explainer — Flashiora</title>
+  
+  <!-- CSS Stylesheets -->
+  <link rel="stylesheet" href="css/variables.css">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/reader.css">
+</head>
+<body>
+
+  <!-- Navigation Bar -->
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="index.html" class="nav-brand">
+        <span class="brand-icon"><img src="assets/flashiora-64.png" alt="Flashiora Logo"></span>
+        <span>Flashiora</span>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="index.html" class="nav-link">Dashboard</a></li>
+          <li><a href="flashcards.html" class="nav-link">Flashcards</a></li>
+          <li><a href="quiz.html" class="nav-link">AI Quiz</a></li>
+          <li><a href="reader.html" class="nav-link active">PDF Reader</a></li>
+          <li><a href="battle.html" class="nav-link">1v1 Battle</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle-btn" class="theme-toggle-btn" title="Toggle Light/Dark Theme">🌙</button>
+        <a href="auth.html" class="user-profile-menu">
+          <div class="user-avatar">AT</div>
+          <span>Alex Turner</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="main-content">
+    <div class="container">
+      <div class="reader-container">
+        
+        <!-- Controls Bar: Document Source, Language & Explanation Style Pickers -->
+        <div class="reader-controls-card">
+          
+          <!-- Source Document -->
+          <div class="selector-group">
+            <label for="document-source-select" class="selector-label">
+              <span>📄</span>
+              <span>Document:</span>
+            </label>
+            <select id="document-source-select" class="custom-select">
+              <option value="lecture3_cells">Biology: Lecture3_Cellular_Respiration.pdf</option>
+              <option value="cs_algorithms">CS201: Data_Structures_Spaced_Repetition.pdf</option>
+            </select>
+          </div>
+
+          <!-- Language Picker Dropdown -->
+          <div class="selector-group">
+            <label for="language-select" class="selector-label">
+              <span>🌐</span>
+              <span>Explain In:</span>
+            </label>
+            <select id="language-select" class="custom-select">
+              <option value="en" selected>English</option>
+              <option value="ur">Roman Urdu</option>
+            </select>
+          </div>
+
+          <!-- Explanation Style Selector -->
+          <div class="selector-group">
+            <label for="style-select" class="selector-label">
+              <span>📖</span>
+              <span>Explanation Style:</span>
+            </label>
+            <select id="style-select" class="custom-select">
+              <option value="eli5">Explain Like I'm 5 (Simple Analogies)</option>
+              <option value="summary">Executive Summary (Core Takeaways)</option>
+              <option value="cheat">Exam Revision Cheat Sheet (High-Yield Terms)</option>
+              <option value="detailed">Detailed Chapter Breakdown</option>
+            </select>
+          </div>
+
+          <!-- Trigger Button -->
+          <button id="btn-re-explain" class="btn btn-primary">
+            <span>Update Explanation</span>
+            <span>✨</span>
+          </button>
+        </div>
+
+        <!-- Split Layout: Document Reader & Interactive Q&A Chat -->
+        <div class="reader-split-layout">
+          
+          <!-- Left: Formatted Document Content -->
+          <article class="reader-document-pane">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; border-bottom: 1px solid var(--border-color); padding-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span id="doc-title-badge" class="badge badge-primary">Lecture3_Cellular_Respiration.pdf</span>
+                <span id="reading-mode-badge" class="badge badge-secondary">ELI5 Mode</span>
+              </div>
+
+              <!-- Action Bar (Speech, Copy & Supabase Cloud Save/History) -->
+              <div class="doc-actions-row">
+                <button type="button" id="btn-save-cloud" class="action-btn-pill" title="Save this explanation to Supabase Cloud Database">
+                  <span>💾 Save to Cloud</span>
+                </button>
+                <button type="button" id="btn-history-cloud" class="action-btn-pill" title="View previously saved explanations">
+                  <span>📂 Saved History</span>
+                </button>
+                <button type="button" id="btn-speak-explanation" class="action-btn-pill" title="Read explanation aloud">
+                  <span>🔊 Listen</span>
+                </button>
+                <button type="button" id="btn-copy-explanation" class="action-btn-pill" title="Copy text to clipboard">
+                  <span>📋 Copy</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Content Area (Semantic HTML Rendered by AI) -->
+            <div id="explanation-content-area">
+              <!-- Rendered dynamically by reader.js -->
+            </div>
+          </article>
+
+          <!-- Right: Interactive Document Chat Pane (Live Q&A) -->
+          <aside class="reader-chat-pane">
+            <div class="chat-header">
+              <h3 style="font-size: 1.05rem; display: flex; align-items: center; gap: 0.5rem;">
+                <span>💬</span>
+                <span>Ask About This PDF</span>
+              </h3>
+              <span class="badge badge-success">AI Tutor Ready</span>
+            </div>
+
+            <!-- Quick Question Chips -->
+            <div class="quick-chips-container">
+              <span class="quick-chips-label">Quick Prompts:</span>
+              <div class="quick-chips-row">
+                <button type="button" class="chip-btn" data-ask="What is the main function of ATP?">What is ATP? ⚡</button>
+                <button type="button" class="chip-btn" data-ask="Roman Urdu mein samjhayein mitochondria kya hai?">Roman Urdu Explanation 🌐</button>
+                <button type="button" class="chip-btn" data-ask="What are the 3 stages of respiration?">3 Stages 🔄</button>
+                <button type="button" class="chip-btn" data-ask="Exam trap se kaise bachein? Roman Urdu mein batayein.">Exam Trap ⚠️</button>
+              </div>
+            </div>
+
+            <!-- Messages Area -->
+            <div id="chat-messages" class="chat-messages-container">
+              <div class="chat-bubble ai">
+                Hello Alex! Ask me anything about this document in <strong>English</strong> or <strong>Roman Urdu</strong>, and I'll explain it from your notes in real time.
+              </div>
+            </div>
+
+            <!-- Input Bar -->
+            <form id="chat-form" class="chat-input-bar">
+              <input 
+                type="text" 
+                id="chat-input" 
+                class="chat-input-field" 
+                placeholder="Ask in English or Roman Urdu (e.g. ATP ka function kya hai?)..." 
+                required
+              >
+              <button type="submit" class="btn btn-primary btn-sm">
+                <span>Send</span>
+              </button>
+            </form>
+          </aside>
+
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- Saved Explanations Modal (ExpOutput Supabase Integration) -->
+  <div id="saved-outputs-modal" class="modal-overlay" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 1000; align-items: center; justify-content: center; padding: 1.5rem;">
+    <div class="card" style="max-width: 650px; width: 100%; max-height: 80vh; display: flex; flex-direction: column; padding: 2rem;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+        <h3 style="font-size: 1.35rem; display: flex; align-items: center; gap: 0.5rem;">
+          <span>☁️</span>
+          <span>Saved Explanations (Supabase Database)</span>
+        </h3>
+        <button id="btn-close-outputs-modal" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; color: var(--text-muted);">&times;</button>
+      </div>
+
+      <div id="saved-outputs-list" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 1rem; padding-right: 0.5rem;">
+        <p style="color: var(--text-muted); text-align: center; padding: 2rem 0;">Loading saved outputs from Supabase...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/supabase-client.js"></script>
+  <script src="js/theme.js"></script>
+  <script src="js/streak.js"></script>
+  <script src="js/auth-guard.js"></script>
+  <script src="js/reader.js"></script>
+</body>
+</html>

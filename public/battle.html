@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Flashiora 1v1 Real-Time Multiplayer Quiz Battle with Room Codes">
+  <title>1v1 Quiz Battle — Flashiora</title>
+  
+  <!-- CSS Stylesheets -->
+  <link rel="stylesheet" href="css/variables.css">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/battle.css">
+</head>
+<body>
+
+  <!-- Navigation Bar -->
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="index.html" class="nav-brand">
+        <span class="brand-icon"><img src="assets/flashiora-64.png" alt="Flashiora Logo"></span>
+        <span>Flashiora</span>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="index.html" class="nav-link">Dashboard</a></li>
+          <li><a href="flashcards.html" class="nav-link">Flashcards</a></li>
+          <li><a href="quiz.html" class="nav-link">AI Quiz</a></li>
+          <li><a href="reader.html" class="nav-link">PDF Reader</a></li>
+          <li><a href="battle.html" class="nav-link active">1v1 Battle</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle-btn" class="theme-toggle-btn" title="Toggle Light/Dark Theme">🌙</button>
+        <a href="auth.html" class="user-profile-menu">
+          <div class="user-avatar">AT</div>
+          <span>Alex Turner</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="main-content">
+    <div class="container">
+      <div class="battle-container">
+        
+        <!-- ==============================================================
+             STAGE 1: LOBBY & ROOM CODE SETUP
+             ============================================================== -->
+        <section id="battle-lobby-stage">
+          <div style="text-align: center; margin-bottom: 2rem;">
+            <h1 style="font-size: 2.25rem; margin-bottom: 0.5rem;">⚔️ 1v1 Real-Time Quiz Arena</h1>
+            <p style="margin-bottom: 1rem;">Challenge a classmate on your uploaded study notes. Speed and accuracy determine the winner!</p>
+            <button id="btn-view-leaderboard" class="btn btn-outline" style="border-radius: 999px; padding: 0.45rem 1.25rem; font-weight: 600;">
+              🏆 View Global Leaderboard
+            </button>
+          </div>
+
+          <div class="room-setup-grid">
+            
+            <!-- Card 1: Host Room -->
+            <div class="setup-card">
+              <div class="setup-icon">👑</div>
+              <h3>Create a Battle Room</h3>
+              <p>Generate a shared 6-character room code from your study deck and invite a friend.</p>
+              
+              <!-- Polished Config Panel: Host Name & Subject Deck -->
+              <div class="battle-config-panel">
+                <div class="battle-field-group">
+                  <label for="host-name-input" class="battle-field-label">
+                    <span class="battle-field-icon">👤</span>
+                    <span>Your Player Name</span>
+                    <span class="battle-badge-pill">Host</span>
+                  </label>
+                  <div class="battle-input-wrapper">
+                    <input type="text" id="host-name-input" class="battle-input" value="Alex" placeholder="Enter host name...">
+                  </div>
+                </div>
+
+                <div class="battle-field-group">
+                  <label for="battle-subject-select" class="battle-field-label">
+                    <span class="battle-field-icon">📚</span>
+                    <span>Battle Subject Deck</span>
+                  </label>
+                  <div class="battle-select-wrapper">
+                    <select id="battle-subject-select" class="battle-select">
+                      <option value="biology">🧬 Biology 101: Cellular Respiration & ATP</option>
+                      <option value="cs">💻 CS201: Spaced Repetition & SM-2 Algorithm</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div id="host-code-box" style="display: none; width: 100%;">
+                <div class="room-code-display">
+                  <span id="generated-room-code" class="room-code-text">------</span>
+                  <button id="btn-copy-code" class="btn-copy-code" type="button">Copy</button>
+                </div>
+                <p id="host-waiting-text" style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 1.25rem; display: flex; align-items: center; justify-content: center; gap: 0.5rem;">
+                  <span class="status-indicator-dot pulse"></span>
+                  <span>Waiting for your friend to enter this code...</span>
+                </p>
+                <button id="btn-start-arena" class="btn btn-secondary" style="width: 100%;" disabled>
+                  <span>Waiting for Friend...</span>
+                </button>
+              </div>
+
+              <button id="btn-generate-room" class="btn btn-primary btn-lg" style="width: 100%;">
+                <span>Create Room Code</span>
+              </button>
+            </div>
+
+            <!-- Card 2: Join Room -->
+            <div class="setup-card">
+              <div class="setup-icon" style="background: rgba(236, 72, 153, 0.15); color: var(--accent-pink);">🎮</div>
+              <h3>Join Friend's Room</h3>
+              <p>Did your classmate send you a code? Enter their 6-character room code below.</p>
+
+              <!-- Polished Config Panel: Guest Name & Code Input -->
+              <div class="battle-config-panel">
+                <div class="battle-field-group">
+                  <label for="guest-name-input" class="battle-field-label">
+                    <span class="battle-field-icon">🎮</span>
+                    <span>Your Player Name</span>
+                    <span class="battle-badge-pill guest">Guest</span>
+                  </label>
+                  <div class="battle-input-wrapper">
+                    <input type="text" id="guest-name-input" class="battle-input" value="Jordan" placeholder="Enter guest name...">
+                  </div>
+                </div>
+
+                <div class="battle-field-group">
+                  <label for="join-code-input" class="battle-field-label">
+                    <span class="battle-field-icon">🔑</span>
+                    <span>6-Character Room Code</span>
+                  </label>
+                  <div class="battle-input-wrapper">
+                    <input 
+                      type="text" 
+                      id="join-code-input" 
+                      class="battle-input battle-code-input" 
+                      placeholder="e.g. BTL942" 
+                      maxlength="6"
+                      autocomplete="off"
+                      spellcheck="false"
+                    >
+                  </div>
+                </div>
+              </div>
+
+              <button id="btn-join-room" class="btn btn-secondary btn-lg" style="width: 100%;">
+                <span>Enter Battle Room</span>
+              </button>
+              </div>
+            </div>
+
+          </div>
+        </section>
+
+        <!-- ==============================================================
+             STAGE 2: LIVE MULTIPLAYER BATTLE ARENA
+             ============================================================== -->
+        <section id="battle-arena-stage" class="battle-arena" style="display: none;">
+          
+          <!-- Header: Split-Screen Head-to-Head Scoreboard -->
+          <div class="battle-versus-header">
+            
+            <!-- Player 1 (Host) -->
+            <div class="player-score-box host">
+              <div id="host-avatar-badge" class="player-avatar-badge host-avatar">AT</div>
+              <div class="player-info">
+                <h4 id="host-name-badge">Alex (Host)</h4>
+                <div id="host-score-display" class="player-score-points">0 pts</div>
+              </div>
+            </div>
+
+            <!-- Center VS Badge & Question Timer -->
+            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.35rem;">
+              <span class="versus-badge">VS</span>
+              <span id="battle-timer" style="font-weight: 800; font-size: 1.35rem; color: var(--primary);">15s</span>
+            </div>
+
+            <!-- Player 2 (Guest / Friend) -->
+            <div class="player-score-box guest">
+              <div class="player-info">
+                <h4 id="guest-name-badge">Jordan (Guest)</h4>
+                <div id="guest-score-display" class="player-score-points">0 pts</div>
+              </div>
+              <div id="guest-avatar-badge" class="player-avatar-badge guest-avatar">JD</div>
+            </div>
+
+          </div>
+
+          <!-- Real-Time Score Health Meters -->
+          <div class="battle-meters-row">
+            <div class="player-meter">
+              <div id="host-meter-bar" class="player-meter-fill host" style="width: 50%;"></div>
+            </div>
+            <div class="player-meter">
+              <div id="guest-meter-bar" class="player-meter-fill guest" style="width: 50%;"></div>
+            </div>
+          </div>
+
+          <!-- Active Question Card -->
+          <div class="card battle-question-card" style="padding: 2.25rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+              <span id="round-progress-badge" class="badge badge-primary">Round 1 of 4</span>
+              <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: 600;">Speed Multiplier: Active ⚡</span>
+            </div>
+
+            <h2 id="battle-question-text" style="font-size: 1.35rem; line-height: 1.5; margin-bottom: 1.75rem;">
+              Loading question...
+            </h2>
+
+            <!-- Options Grid -->
+            <div id="battle-options-grid" class="battle-options-grid">
+              <!-- Rendered dynamically by battle.js -->
+            </div>
+
+            <!-- Round Feedback Notice -->
+            <div id="round-feedback-notice" class="round-feedback-notice" style="display: none; margin-top: 1.5rem;"></div>
+
+            <!-- Keyboard shortcut indicator -->
+            <div style="display: flex; justify-content: center; margin-top: 1.25rem;">
+              <span class="badge badge-secondary" style="font-size: 0.8rem; font-weight: 600;">⌨️ Keyboard Shortcuts: Press <strong>1-4</strong> or <strong>A-D</strong> to choose option</span>
+            </div>
+          </div>
+
+        </section>
+
+        <!-- ==============================================================
+             STAGE 3: VICTORY / DEFEAT PODIUM
+             ============================================================== -->
+        <section id="battle-podium-stage" class="podium-card" style="display: none;">
+          <div class="trophy-icon">🏆</div>
+          <h1 id="podium-title" style="font-size: 2.5rem; margin-bottom: 0.25rem;">VICTORY!</h1>
+          <p id="podium-subtitle" style="font-size: 1.15rem; color: var(--text-secondary); max-width: 600px;">
+            Alex won the battle with <strong>2,450 points</strong>!
+          </p>
+
+          <!-- Head-to-Head Result Cards -->
+          <div class="podium-score-comparison">
+            <div class="podium-player-box">
+              <span id="podium-host-name" class="podium-player-role">Alex (Host)</span>
+              <div id="podium-host-score" class="podium-player-pts">2,450 pts</div>
+              <span id="podium-host-badge" class="badge badge-success">3/4 Correct</span>
+            </div>
+            <div class="podium-divider"></div>
+            <div class="podium-player-box">
+              <span id="podium-guest-name" class="podium-player-role">Jordan (Guest)</span>
+              <div id="podium-guest-score" class="podium-player-pts" style="color: var(--accent-pink);">1,800 pts</div>
+              <span id="podium-guest-badge" class="badge badge-warning">2/4 Correct</span>
+            </div>
+          </div>
+
+          <!-- Supabase Cloud Sync Badge -->
+          <div style="margin-top: 1rem;">
+            <span id="podium-cloud-status" class="badge" style="font-size: 0.8rem; padding: 0.35rem 0.8rem; background: rgba(99,102,241,0.12); color: var(--primary-color);">
+              ☁️ Syncing match record to Supabase Cloud...
+            </span>
+          </div>
+
+          <!-- Detailed Question Review Section -->
+          <div style="width: 100%; text-align: left; margin-top: 1.5rem;">
+            <h3 style="font-size: 1.2rem; margin-bottom: 1rem; display: flex; align-items: center; gap: 0.5rem;">
+              <span>📋</span>
+              <span>Detailed Question Review & Remedial Breakdown</span>
+            </h3>
+            <div id="podium-review-list" class="podium-review-list">
+              <!-- Rendered dynamically by battle.js -->
+            </div>
+          </div>
+
+          <!-- Actions -->
+          <div style="display: flex; gap: 1rem; margin-top: 1.5rem; flex-wrap: wrap; justify-content: center;">
+            <button id="btn-play-rematch" class="btn btn-primary btn-lg">Play Rematch ⚔️</button>
+            <button id="btn-podium-leaderboard" class="btn btn-outline btn-lg">🏆 Leaderboard</button>
+            <a href="index.html" class="btn btn-outline btn-lg">Back to Dashboard</a>
+          </div>
+        </section>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- Global Leaderboard Modal (Supabase BattlePodium) -->
+  <div id="leaderboard-modal" class="modal-backdrop" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(4px); z-index: 1000; align-items: center; justify-content: center; padding: 1.5rem;">
+    <div class="card" style="width: 100%; max-width: 650px; max-height: 85vh; display: flex; flex-direction: column; padding: 1.75rem; border-radius: 16px; background: var(--bg-surface); box-shadow: 0 20px 40px rgba(0,0,0,0.3);">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+        <div style="display: flex; align-items: center; gap: 0.6rem;">
+          <span style="font-size: 1.5rem;">🏆</span>
+          <h3 style="margin: 0; font-size: 1.35rem;">Global Quiz Arena Leaderboard</h3>
+        </div>
+        <button id="btn-close-leaderboard" class="btn btn-outline btn-sm" style="border-radius: 50%; width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center;">✕</button>
+      </div>
+      <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1rem;">
+        Top players ranked by battle victories and accuracy points, stored live in Supabase Cloud.
+      </p>
+      <div id="leaderboard-table-container" style="flex: 1; overflow-y: auto; padding-right: 0.25rem;">
+        <!-- Populated dynamically by battle.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/supabase-client.js"></script>
+  <script src="js/theme.js"></script>
+  <script src="js/streak.js"></script>
+  <script src="js/auth-guard.js"></script>
+  <script src="js/battle.js"></script>
+</body>
+</html>

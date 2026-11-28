@@ -1,0 +1,992 @@
+/**
+ * ===================================================================
+ * FLASHIORA — 1v1 Room-Code Multiplayer Battle Arena Engine
+ * Phase 6: Real-Time Event Sync, Room Code Matchmaking & Victory Podium
+ * ===================================================================
+ */
+
+(function () {
+  'use strict';
+
+  // Game & Connection State
+  const state = {
+    role: null,           // 'host' | 'guest'
+    roomCode: null,
+    playerName: 'Alex',
+    opponentName: 'Friend',
+    room: null,
+    currentRound: 0,
+    roundDuration: 15,    // seconds per question
+    timerInterval: null,
+    timeRemaining: 15,
+    hasAnsweredRound: false,
+    questions: [],
+    hostScore: 0,
+    guestScore: 0,
+    sseEventSource: null,
+    supabaseClient: null,
+    supabaseChannel: null,
+    isSupabaseConnected: false
+  };
+
+  // DOM Elements Cache
+  const el = {};
+
+  function initElements() {
+    // Stages
+    el.lobbyStage = document.getElementById('battle-lobby-stage');
+    el.arenaStage = document.getElementById('battle-arena-stage');
+    el.podiumStage = document.getElementById('battle-podium-stage');
+
+    // Lobby Elements
+    el.btnGenerateRoom = document.getElementById('btn-generate-room');
+    el.hostCodeBox = document.getElementById('host-code-box');
+    el.generatedRoomCode = document.getElementById('generated-room-code');
+    el.btnCopyCode = document.getElementById('btn-copy-code');
+    el.hostWaitingText = document.getElementById('host-waiting-text');
+    el.btnStartArena = document.getElementById('btn-start-arena');
+
+    el.joinCodeInput = document.getElementById('join-code-input');
+    el.btnJoinRoom = document.getElementById('btn-join-room');
+    el.hostNameInput = document.getElementById('host-name-input');
+    el.guestNameInput = document.getElementById('guest-name-input');
+    el.battleSubjectSelect = document.getElementById('battle-subject-select');
+
+    // Arena Elements
+    el.hostScoreDisplay = document.getElementById('host-score-display');
+    el.guestScoreDisplay = document.getElementById('guest-score-display');
+    el.hostMeterBar = document.getElementById('host-meter-bar');
+    el.guestMeterBar = document.getElementById('guest-meter-bar');
+    el.hostNameBadge = document.getElementById('host-name-badge');
+    el.guestNameBadge = document.getElementById('guest-name-badge');
+    el.hostAvatarBadge = document.getElementById('host-avatar-badge');
+    el.guestAvatarBadge = document.getElementById('guest-avatar-badge');
+
+    el.battleTimer = document.getElementById('battle-timer');
+    el.roundProgressBadge = document.getElementById('round-progress-badge');
+    el.battleQuestionText = document.getElementById('battle-question-text');
+    el.battleOptionsGrid = document.getElementById('battle-options-grid');
+    el.roundFeedbackNotice = document.getElementById('round-feedback-notice');
+
+    // Podium Elements
+    el.podiumTitle = document.getElementById('podium-title');
+    el.podiumSubtitle = document.getElementById('podium-subtitle');
+    el.podiumHostName = document.getElementById('podium-host-name');
+    el.podiumHostScore = document.getElementById('podium-host-score');
+    el.podiumHostBadge = document.getElementById('podium-host-badge');
+    el.podiumGuestName = document.getElementById('podium-guest-name');
+    el.podiumGuestScore = document.getElementById('podium-guest-score');
+    el.podiumGuestBadge = document.getElementById('podium-guest-badge');
+    el.podiumReviewList = document.getElementById('podium-review-list');
+    el.btnPlayRematch = document.getElementById('btn-play-rematch');
+    el.btnViewLeaderboard = document.getElementById('btn-view-leaderboard');
+    el.btnPodiumLeaderboard = document.getElementById('btn-podium-leaderboard');
+    el.leaderboardModal = document.getElementById('leaderboard-modal');
+    el.btnCloseLeaderboard = document.getElementById('btn-close-leaderboard');
+    el.leaderboardContainer = document.getElementById('leaderboard-table-container');
+    el.podiumCloudStatus = document.getElementById('podium-cloud-status');
+  }
+
+  /**
+   * Initialize Supabase Realtime Channels if configured in .env / /api/config
+   */
+  async function initSupabaseIfAvailable() {
+    try {
+      const res = await fetch('/api/config');
+      if (res.ok) {
+        const config = await res.json();
+        if (config.supabaseUrl && config.supabaseAnonKey && 
+            !config.supabaseUrl.includes('your-project-id') && 
+            window.supabase && typeof window.supabase.createClient === 'function') {
+          state.supabaseClient = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey);
+          console.log('⚡ Supabase Realtime client initialized for Battle Arena.');
+        }
+      }
+    } catch (e) {
+      console.log('Using native Flashiora Realtime SSE Engine.');
+    }
+  }
+
+  /**
+   * Connect Realtime Channel (Supabase broadcast channel + Native SSE Fallback)
+   */
+  function connectRealtimeChannel(roomCode) {
+    // 1. Supabase Realtime Broadcast Channel (if configured)
+    if (state.supabaseClient) {
+      try {
+        state.supabaseChannel = state.supabaseClient.channel(`battle-${roomCode}`, {
+          config: { broadcast: { self: true } }
+        });
+
+        state.supabaseChannel
+          .on('broadcast', { event: 'player_joined' }, payload => handleRemoteEvent('player_joined', payload.payload))
+          .on('broadcast', { event: 'battle_started' }, payload => handleRemoteEvent('battle_started', payload.payload))
+          .on('broadcast', { event: 'score_updated' }, payload => handleRemoteEvent('score_updated', payload.payload))
+          .on('broadcast', { event: 'round_revealed' }, payload => handleRemoteEvent('round_revealed', payload.payload))
+          .on('broadcast', { event: 'round_started' }, payload => handleRemoteEvent('round_started', payload.payload))
+          .on('broadcast', { event: 'battle_finished' }, payload => handleRemoteEvent('battle_finished', payload.payload))
+          .subscribe(status => {
+            if (status === 'SUBSCRIBED') {
+              state.isSupabaseConnected = true;
+              console.log(`Supabase Realtime Channel connected to battle-${roomCode}`);
+            }
+          });
+      } catch (err) {
+        console.warn('Supabase Realtime subscription error, using native SSE engine.', err);
+      }
+    }
+
+    // 2. Native Server-Sent Events (SSE) Stream
+    if (state.sseEventSource) {
+      state.sseEventSource.close();
+    }
+
+    state.sseEventSource = new EventSource(`/api/battle/events?code=${encodeURIComponent(roomCode)}`);
+
+    state.sseEventSource.addEventListener('connected', e => {
+      const data = JSON.parse(e.data);
+      console.log('Native SSE Realtime Channel Connected:', data);
+    });
+
+    state.sseEventSource.addEventListener('player_joined', e => {
+      const parsed = JSON.parse(e.data);
+      handleRemoteEvent('player_joined', parsed.data);
+    });
+
+    state.sseEventSource.addEventListener('battle_started', e => {
+      const parsed = JSON.parse(e.data);
+      handleRemoteEvent('battle_started', parsed.data);
+    });
+
+    state.sseEventSource.addEventListener('score_updated', e => {
+      const parsed = JSON.parse(e.data);
+      handleRemoteEvent('score_updated', parsed.data);
+    });
+
+    state.sseEventSource.addEventListener('round_revealed', e => {
+      const parsed = JSON.parse(e.data);
+      handleRemoteEvent('round_revealed', parsed.data);
+    });
+
+    state.sseEventSource.addEventListener('round_started', e => {
+      const parsed = JSON.parse(e.data);
+      handleRemoteEvent('round_started', parsed.data);
+    });
+
+    state.sseEventSource.addEventListener('battle_finished', e => {
+      const parsed = JSON.parse(e.data);
+      handleRemoteEvent('battle_finished', parsed.data);
+    });
+
+    state.sseEventSource.onerror = (err) => {
+      console.warn('SSE connection reconnecting...', err);
+    };
+  }
+
+  /**
+   * Broadcast action to server and Supabase channel
+   */
+  async function dispatchBattleAction(action, data = {}) {
+    try {
+      const res = await fetch('/api/battle/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomCode: state.roomCode,
+          role: state.role,
+          action,
+          data
+        })
+      });
+
+      // Also broadcast over Supabase Realtime if connected
+      if (state.supabaseChannel && state.isSupabaseConnected) {
+        state.supabaseChannel.send({
+          type: 'broadcast',
+          event: action,
+          payload: { role: state.role, data }
+        });
+      }
+
+      return await res.json();
+    } catch (err) {
+      console.error('Failed to dispatch battle action:', action, err);
+    }
+  }
+
+  /**
+   * Handle Inbound Remote Events from Supabase or SSE Stream
+   */
+  function handleRemoteEvent(eventName, payload) {
+    console.log('Battle Event Received:', eventName, payload);
+
+    switch (eventName) {
+      case 'player_joined':
+        onOpponentJoined(payload);
+        break;
+      case 'battle_started':
+        onBattleStarted(payload);
+        break;
+      case 'score_updated':
+        onScoreUpdated(payload);
+        break;
+      case 'round_revealed':
+        onRoundRevealed(payload);
+        break;
+      case 'round_started':
+        onRoundStarted(payload);
+        break;
+      case 'battle_finished':
+        onBattleFinished(payload);
+        break;
+    }
+  }
+
+  // ==============================================================
+  // LOBBY & ROOM SETUP LOGIC
+  // ==============================================================
+
+  /**
+   * Host creates a new battle room
+   */
+  async function createBattleRoom() {
+    const hostName = el.hostNameInput ? el.hostNameInput.value.trim() || 'Alex' : 'Alex';
+    const subject = el.battleSubjectSelect ? el.battleSubjectSelect.value : 'biology';
+
+    state.role = 'host';
+    state.playerName = hostName;
+
+    try {
+      el.btnGenerateRoom.disabled = true;
+      el.btnGenerateRoom.innerHTML = '<span>Generating 6-char Room Code...</span><span class="spinner-inline">⏳</span>';
+
+      const res = await fetch('/api/battle/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hostName, subject })
+      });
+
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+
+      state.roomCode = data.roomCode;
+      state.room = data.room;
+      state.questions = data.room.questions;
+
+      // Update UI
+      if (el.generatedRoomCode) el.generatedRoomCode.textContent = state.roomCode;
+      if (el.btnGenerateRoom) el.btnGenerateRoom.style.display = 'none';
+      if (el.hostCodeBox) el.hostCodeBox.style.display = 'block';
+
+      // Store in session that this code belongs to the host on this client
+      sessionStorage.setItem('flashiora_my_host_code', state.roomCode);
+
+      if (el.hostWaitingText) {
+        el.hostWaitingText.innerHTML = `
+          <span class="status-indicator-dot pulse"></span>
+          <span>Room Code <strong>${state.roomCode}</strong> ready. Waiting for your friend to enter...</span>
+        `;
+      }
+
+      // Connect Realtime Channel
+      connectRealtimeChannel(state.roomCode);
+
+    } catch (err) {
+      alert(`Could not create battle room: ${err.message}`);
+      el.btnGenerateRoom.disabled = false;
+      el.btnGenerateRoom.innerHTML = '<span>Create Room Code</span>';
+    }
+  }
+
+  /**
+   * Guest joins an existing battle room via 6-character code
+   */
+  async function joinBattleRoom() {
+    const rawCode = el.joinCodeInput ? el.joinCodeInput.value.trim().toUpperCase() : '';
+    const guestName = el.guestNameInput ? el.guestNameInput.value.trim() || 'Jordan' : 'Jordan';
+
+    if (!rawCode || rawCode.length < 5) {
+      alert('Please enter a valid 6-character alphanumeric room code (e.g. BTL942 or K8M2P4)!');
+      return;
+    }
+
+    // Validation: Host cannot enter their own room code in the Join input!
+    const myHostCode = sessionStorage.getItem('flashiora_my_host_code');
+    if (rawCode === myHostCode || (state.role === 'host' && state.roomCode === rawCode)) {
+      alert("⚠️ Error: You cannot join your own room! This code is for your friend to enter. Please share this code with your friend, or enter your friend's room code to join their battle arena.");
+      if (el.joinCodeInput) {
+        el.joinCodeInput.focus();
+        el.joinCodeInput.select();
+      }
+      return;
+    }
+
+    state.role = 'guest';
+    state.playerName = guestName;
+    state.roomCode = rawCode;
+
+    try {
+      el.btnJoinRoom.disabled = true;
+      el.btnJoinRoom.innerHTML = '<span>Connecting to Room...</span><span class="spinner-inline">⏳</span>';
+
+      const res = await fetch('/api/battle/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomCode: rawCode, guestName })
+      });
+
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+
+      state.room = data.room;
+      state.questions = data.room.questions;
+      state.opponentName = data.room.host.name || 'Alex';
+
+      // Connect Realtime Channel
+      connectRealtimeChannel(state.roomCode);
+
+      // Show Waiting State for Guest or Trigger Start
+      el.btnJoinRoom.innerHTML = '<span>Connected! Launching Battle... ⚔️</span>';
+      
+      // Guest triggers start event
+      setTimeout(() => {
+        dispatchBattleAction('start');
+      }, 800);
+
+    } catch (err) {
+      alert(`Failed to join room: ${err.message}`);
+      el.btnJoinRoom.disabled = false;
+      el.btnJoinRoom.innerHTML = '<span>Enter Battle Room</span>';
+    }
+  }
+
+  /**
+   * Called when opponent enters the room code
+   */
+  function onOpponentJoined(payload) {
+    const opponent = payload.guest || payload;
+    state.opponentName = opponent.name || 'Friend';
+
+    if (el.hostWaitingText) {
+      el.hostWaitingText.innerHTML = `
+        <span class="status-indicator-dot success"></span>
+        <strong style="color: var(--success);">${state.opponentName}</strong> has entered the arena! Get ready! ⚔️
+      `;
+    }
+
+    if (el.btnStartArena) {
+      el.btnStartArena.classList.remove('btn-secondary');
+      el.btnStartArena.classList.add('btn-primary');
+      el.btnStartArena.innerHTML = `<span>Launch Battle with ${state.opponentName}!</span> ⚡`;
+      el.btnStartArena.disabled = false;
+    }
+
+    // Play subtle sound or haptic feedback if available
+    console.log(`Opponent ${state.opponentName} joined the battle.`);
+  }
+
+  // ==============================================================
+  // ARENA & QUESTION SYNCHRONIZATION LOGIC
+  // ==============================================================
+
+  /**
+   * Battle Starts: Both players enter Arena synchronously
+   */
+  function onBattleStarted(payload) {
+    state.currentRound = payload.currentRound || 0;
+    state.questions = payload.questions || state.questions;
+    state.roundDuration = payload.roundDuration || 15;
+
+    // Switch to Arena Screen
+    el.lobbyStage.style.display = 'none';
+    el.arenaStage.style.display = 'flex';
+    el.podiumStage.style.display = 'none';
+
+    // Set Avatar Badges & Names
+    const hostName = state.role === 'host' ? state.playerName : (state.room?.host?.name || 'Alex');
+    const guestName = state.role === 'guest' ? state.playerName : (state.opponentName || 'Jordan');
+
+    if (el.hostNameBadge) el.hostNameBadge.textContent = `${hostName} ${state.role === 'host' ? '(You)' : ''}`;
+    if (el.guestNameBadge) el.guestNameBadge.textContent = `${guestName} ${state.role === 'guest' ? '(You)' : ''}`;
+    if (el.hostAvatarBadge) el.hostAvatarBadge.textContent = hostName.slice(0, 2).toUpperCase();
+    if (el.guestAvatarBadge) el.guestAvatarBadge.textContent = guestName.slice(0, 2).toUpperCase();
+
+    renderRoundQuestion(state.currentRound);
+    startRoundTimer();
+
+    // Log study activity in streak tracker
+    if (window.FlashioraTracker && typeof window.FlashioraTracker.logActivity === 'function') {
+      window.FlashioraTracker.logActivity('battle_match');
+    }
+  }
+
+  /**
+   * Render question & options for the active round
+   */
+  function renderRoundQuestion(roundIndex) {
+    state.hasAnsweredRound = false;
+    const q = state.questions[roundIndex];
+    if (!q) return;
+
+    if (el.roundProgressBadge) {
+      el.roundProgressBadge.textContent = `Round ${roundIndex + 1} of ${state.questions.length}`;
+    }
+
+    if (el.battleQuestionText) {
+      el.battleQuestionText.textContent = q.question;
+    }
+
+    if (el.roundFeedbackNotice) {
+      el.roundFeedbackNotice.style.display = 'none';
+      el.roundFeedbackNotice.className = 'round-feedback-notice';
+      el.roundFeedbackNotice.innerHTML = '';
+    }
+
+    const letters = ['A', 'B', 'C', 'D'];
+    el.battleOptionsGrid.innerHTML = q.options.map((opt, idx) => `
+      <button 
+        type="button" 
+        class="btn btn-outline battle-opt-btn" 
+        data-index="${idx}"
+      >
+        <span class="opt-letter">${letters[idx]}.</span>
+        <span class="opt-label">${opt}</span>
+      </button>
+    `).join('');
+
+    // Attach event listeners
+    const optButtons = el.battleOptionsGrid.querySelectorAll('.battle-opt-btn');
+    optButtons.forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const selectedIdx = parseInt(e.currentTarget.getAttribute('data-index'), 10);
+        submitAnswer(selectedIdx);
+      });
+    });
+  }
+
+  /**
+   * Start 15-second round countdown timer
+   */
+  function startRoundTimer() {
+    clearInterval(state.timerInterval);
+    state.timeRemaining = state.roundDuration;
+
+    updateTimerDisplay();
+
+    state.timerInterval = setInterval(() => {
+      state.timeRemaining--;
+      updateTimerDisplay();
+
+      if (state.timeRemaining <= 0) {
+        clearInterval(state.timerInterval);
+        onTimerExpired();
+      }
+    }, 1000);
+  }
+
+  function updateTimerDisplay() {
+    if (!el.battleTimer) return;
+    el.battleTimer.textContent = `${state.timeRemaining}s`;
+
+    if (state.timeRemaining <= 4) {
+      el.battleTimer.style.color = 'var(--danger)';
+    } else if (state.timeRemaining <= 8) {
+      el.battleTimer.style.color = 'var(--warning)';
+    } else {
+      el.battleTimer.style.color = 'var(--primary)';
+    }
+  }
+
+  /**
+   * Player selects an answer
+   */
+  function submitAnswer(optionIndex) {
+    if (state.hasAnsweredRound) return;
+    state.hasAnsweredRound = true;
+
+    // Highlight chosen button
+    const buttons = el.battleOptionsGrid.querySelectorAll('.battle-opt-btn');
+    buttons.forEach((btn, idx) => {
+      btn.disabled = true;
+      if (idx === optionIndex) {
+        btn.classList.add('selected-choice');
+      }
+    });
+
+    if (el.roundFeedbackNotice) {
+      el.roundFeedbackNotice.style.display = 'block';
+      el.roundFeedbackNotice.innerHTML = `
+        <span class="spinner-inline">⚡</span>
+        <span>Choice submitted! Waiting for opponent...</span>
+      `;
+    }
+
+    // Dispatch answer to server & Supabase
+    dispatchBattleAction('submit_answer', {
+      roundIndex: state.currentRound,
+      optionIndex: optionIndex,
+      timeRemaining: Math.max(0, state.timeRemaining)
+    });
+  }
+
+  /**
+   * When 15s timer runs out: IMMEDIATELY advance to next MCQ without waiting for opponent response
+   */
+  function onTimerExpired() {
+    clearInterval(state.timerInterval);
+    state.hasAnsweredRound = true;
+
+    const currentQ = state.questions[state.currentRound];
+    const buttons = el.battleOptionsGrid.querySelectorAll('.battle-opt-btn');
+    buttons.forEach((b, idx) => {
+      b.disabled = true;
+      if (currentQ && idx === currentQ.correctIndex) {
+        b.classList.add('btn-success');
+      }
+    });
+
+    if (el.roundFeedbackNotice) {
+      el.roundFeedbackNotice.style.display = 'block';
+      el.roundFeedbackNotice.className = 'round-feedback-notice incorrect';
+      el.roundFeedbackNotice.innerHTML = `
+        <strong>⏰ Time's up!</strong>
+        <span>${currentQ ? currentQ.explanation : 'Moving directly to the next question...'}</span>
+      `;
+    }
+
+    // Immediately notify server timeout to advance both players without waiting
+    dispatchBattleAction('timeout', {
+      roundIndex: state.currentRound
+    });
+
+    // Auto-advance locally after 1.8s delay to ensure game never stalls even if network drops
+    setTimeout(() => {
+      if (state.currentRound < state.questions.length - 1) {
+        const nextRound = state.currentRound + 1;
+        state.currentRound = nextRound;
+        renderRoundQuestion(nextRound);
+        startRoundTimer();
+      }
+    }, 1800);
+  }
+
+  /**
+   * Broadcasted Live Score Update Handler
+   */
+  function onScoreUpdated(payload) {
+    state.hostScore = payload.hostScore || 0;
+    state.guestScore = payload.guestScore || 0;
+
+    // Update displays
+    if (el.hostScoreDisplay) el.hostScoreDisplay.textContent = `${state.hostScore.toLocaleString()} pts`;
+    if (el.guestScoreDisplay) el.guestScoreDisplay.textContent = `${state.guestScore.toLocaleString()} pts`;
+
+    // Update health meter bars
+    const totalScore = Math.max(1, state.hostScore + state.guestScore);
+    const hostPercent = Math.round((state.hostScore / totalScore) * 100);
+    const guestPercent = 100 - hostPercent;
+
+    if (el.hostMeterBar) el.hostMeterBar.style.width = `${Math.max(10, hostPercent)}%`;
+    if (el.guestMeterBar) el.guestMeterBar.style.width = `${Math.max(10, guestPercent)}%`;
+
+    // Floating score alert if this player scored
+    if (payload.role === state.role && payload.pointsEarned > 0) {
+      showFloatingScorePoints(`+${payload.pointsEarned} pts! ⚡`);
+    }
+  }
+
+  function showFloatingScorePoints(text) {
+    const floatEl = document.createElement('div');
+    floatEl.className = 'floating-score-pill';
+    floatEl.textContent = text;
+    document.body.appendChild(floatEl);
+
+    setTimeout(() => {
+      floatEl.classList.add('animate-up');
+    }, 10);
+
+    setTimeout(() => {
+      floatEl.remove();
+    }, 1500);
+  }
+
+  /**
+   * Reveal Correct Answer & Remedial Explanation for Current Round
+   */
+  function onRoundRevealed(payload) {
+    clearInterval(state.timerInterval);
+
+    const { correctIndex, explanation, submissions } = payload;
+    const buttons = el.battleOptionsGrid.querySelectorAll('.battle-opt-btn');
+
+    buttons.forEach((btn, idx) => {
+      btn.disabled = true;
+      if (idx === correctIndex) {
+        btn.classList.add('btn-success');
+      } else if (btn.classList.contains('selected-choice')) {
+        btn.classList.add('btn-danger');
+      }
+    });
+
+    const isThisPlayerCorrect = (submissions && submissions[state.role]?.isCorrect);
+
+    if (el.roundFeedbackNotice) {
+      el.roundFeedbackNotice.style.display = 'block';
+      el.roundFeedbackNotice.className = `round-feedback-notice ${isThisPlayerCorrect ? 'correct' : 'incorrect'}`;
+      el.roundFeedbackNotice.innerHTML = `
+        <strong>${isThisPlayerCorrect ? '🎉 Correct!' : '❌ Missed!'}</strong>
+        <span>${explanation}</span>
+      `;
+    }
+
+    // Auto advance to next round after 2 seconds if not final round
+    if (state.currentRound < state.questions.length - 1) {
+      setTimeout(() => {
+        dispatchBattleAction('next_round', { roundIndex: state.currentRound + 1 });
+      }, 2000);
+    }
+  }
+
+  /**
+   * Synchronized Step to Next Round
+   */
+  function onRoundStarted(payload) {
+    state.currentRound = payload.currentRound;
+    renderRoundQuestion(state.currentRound);
+    startRoundTimer();
+  }
+
+  // ==============================================================
+  // VICTORY PODIUM & DETAILED REVIEW LOGIC
+  // ==============================================================
+
+  /**
+   * Battle Concludes: Render Victory Podium & Question Review
+   */
+  function onBattleFinished(payload) {
+    clearInterval(state.timerInterval);
+
+    // Switch screen to Podium
+    el.arenaStage.style.display = 'none';
+    el.podiumStage.style.display = 'flex';
+
+    const { winner, hostScore, guestScore, questions, hostAnswers, guestAnswers } = payload;
+    const isHost = (state.role === 'host');
+    const didIWin = (isHost && winner === 'host') || (!isHost && winner === 'guest');
+    const isTie = (winner === 'tie');
+
+    // Title & Subtitle
+    if (el.podiumTitle) {
+      if (isTie) {
+        el.podiumTitle.textContent = "IT'S A TIE! 🤝";
+        el.podiumTitle.style.color = "var(--warning)";
+      } else if (didIWin) {
+        el.podiumTitle.textContent = "VICTORY! 🏆";
+        el.podiumTitle.style.color = "var(--success)";
+      } else {
+        el.podiumTitle.textContent = "DEFEAT! 🛡️";
+        el.podiumTitle.style.color = "var(--danger)";
+      }
+    }
+
+    const hostName = state.room?.host?.name || 'Alex';
+    const guestName = state.opponentName || 'Jordan';
+
+    if (el.podiumSubtitle) {
+      if (isTie) {
+        el.podiumSubtitle.textContent = `Both ${hostName} and ${guestName} finished evenly with remarkable knowledge!`;
+      } else {
+        const winnerName = winner === 'host' ? hostName : guestName;
+        const winnerScore = winner === 'host' ? hostScore : guestScore;
+        el.podiumSubtitle.innerHTML = `<strong>${winnerName}</strong> took the championship with <strong>${winnerScore.toLocaleString()} points</strong>!`;
+      }
+    }
+
+    // Score comparison box
+    if (el.podiumHostName) el.podiumHostName.textContent = `${hostName} (Host)`;
+    if (el.podiumHostScore) el.podiumHostScore.textContent = `${hostScore.toLocaleString()} pts`;
+    if (el.podiumHostBadge) {
+      const hostCorrect = (hostAnswers || []).filter(a => a?.isCorrect).length;
+      el.podiumHostBadge.textContent = `${hostCorrect}/${questions.length} Correct`;
+    }
+
+    if (el.podiumGuestName) el.podiumGuestName.textContent = `${guestName} (Guest)`;
+    if (el.podiumGuestScore) el.podiumGuestScore.textContent = `${guestScore.toLocaleString()} pts`;
+    if (el.podiumGuestBadge) {
+      const guestCorrect = (guestAnswers || []).filter(a => a?.isCorrect).length;
+      el.podiumGuestBadge.textContent = `${guestCorrect}/${questions.length} Correct`;
+    }
+
+    // Render Detailed Question-by-Question Review List
+    if (el.podiumReviewList) {
+      el.podiumReviewList.innerHTML = questions.map((q, idx) => {
+        const hAns = hostAnswers ? hostAnswers[idx] : null;
+        const gAns = guestAnswers ? guestAnswers[idx] : null;
+
+        const hChoice = (hAns && hAns.optionIndex >= 0) ? q.options[hAns.optionIndex] : 'No Answer (Timed Out)';
+        const gChoice = (gAns && gAns.optionIndex >= 0) ? q.options[gAns.optionIndex] : 'No Answer (Timed Out)';
+        const correctChoice = q.options[q.correctIndex];
+
+        return `
+          <div class="review-item-card">
+            <div class="review-item-header">
+              <span class="badge badge-primary">Round ${idx + 1}</span>
+              <strong style="color: var(--text-primary); font-size: 1rem;">${q.question}</strong>
+            </div>
+
+            <div class="review-players-grid">
+              <div class="review-player-col ${hAns?.isCorrect ? 'correct' : 'wrong'}">
+                <span class="col-player-title">${hostName} (Host):</span>
+                <span>${hChoice} ${hAns?.isCorrect ? '✅' : '❌'}</span>
+              </div>
+              <div class="review-player-col ${gAns?.isCorrect ? 'correct' : 'wrong'}">
+                <span class="col-player-title">${guestName} (Guest):</span>
+                <span>${gChoice} ${gAns?.isCorrect ? '✅' : '❌'}</span>
+              </div>
+            </div>
+
+            <div class="review-correct-box">
+              <span class="correct-tag">✓ Correct Answer:</span>
+              <strong>${correctChoice}</strong>
+              <p class="review-explanation-text">${q.explanation}</p>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Persist Match Record and Update Leaderboard in Supabase (Module D: BattlePodium)
+    persistBattleToSupabase({
+      winner,
+      hostName,
+      guestName,
+      hostScore,
+      guestScore,
+      questions,
+      hostAnswers,
+      guestAnswers,
+      didIWin,
+      myScore: isHost ? hostScore : guestScore
+    });
+  }
+
+  /**
+   * Persist Battle Session and Leaderboard to Supabase Cloud Database
+   */
+  async function persistBattleToSupabase({ winner, hostName, guestName, hostScore, guestScore, questions, hostAnswers, guestAnswers, didIWin, myScore }) {
+    if (!el.podiumCloudStatus) return;
+
+    if (!window.FlashioraSupabase || !window.FlashioraSupabase.BattlePodium) {
+      el.podiumCloudStatus.textContent = '☁️ Supabase BattlePodium Ready';
+      return;
+    }
+
+    el.podiumCloudStatus.textContent = '☁️ Saving match record to Supabase Cloud...';
+    el.podiumCloudStatus.style.background = 'rgba(99, 102, 241, 0.15)';
+    el.podiumCloudStatus.style.color = 'var(--primary-color)';
+
+    try {
+      const winnerName = winner === 'tie' ? 'Tie' : (winner === 'host' ? hostName : guestName);
+
+      await window.FlashioraSupabase.BattlePodium.saveBattleRecord({
+        roomCode: state.roomCode || 'MATCH',
+        subject: state.room?.subject || 'General Study',
+        hostName,
+        guestName,
+        hostScore,
+        guestScore,
+        winnerName,
+        totalRounds: questions?.length || 4,
+        matchData: {
+          winner,
+          hostAnswers,
+          guestAnswers
+        }
+      });
+
+      // Update player points in leaderboard
+      await window.FlashioraSupabase.BattlePodium.updateUserPoints(myScore || 0, didIWin);
+
+      el.podiumCloudStatus.textContent = '☁️ Match Record & Leaderboard Saved to Supabase Cloud ✅';
+      el.podiumCloudStatus.style.background = 'rgba(16, 185, 129, 0.15)';
+      el.podiumCloudStatus.style.color = '#10b981';
+    } catch (err) {
+      console.warn('Could not persist battle session to Supabase:', err);
+      el.podiumCloudStatus.textContent = '⚠️ Battle Sync: ' + (err.message || 'Offline');
+      el.podiumCloudStatus.style.background = 'rgba(239, 68, 68, 0.15)';
+      el.podiumCloudStatus.style.color = '#ef4444';
+    }
+  }
+
+  /**
+   * Open Global Leaderboard Modal from Supabase Cloud Database
+   */
+  async function openLeaderboardModal() {
+    if (!el.leaderboardModal || !el.leaderboardContainer) return;
+
+    el.leaderboardModal.style.display = 'flex';
+    el.leaderboardContainer.innerHTML = `
+      <div style="text-align: center; padding: 2rem; color: var(--text-secondary);">
+        <div class="spinner" style="margin: 0 auto 1rem; width: 28px; height: 28px; border: 3px solid rgba(99,102,241,0.2); border-top-color: var(--primary-color); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
+        <p>Fetching rankings from Supabase Cloud Database...</p>
+      </div>
+    `;
+
+    if (!window.FlashioraSupabase || !window.FlashioraSupabase.BattlePodium) {
+      el.leaderboardContainer.innerHTML = `
+        <div style="text-align: center; padding: 2rem; color: var(--text-secondary);">
+          <p>Supabase client not initialized. Configure your Supabase credentials in .env.</p>
+        </div>
+      `;
+      return;
+    }
+
+    try {
+      const leaderboard = await window.FlashioraSupabase.BattlePodium.getLeaderboard(25);
+
+      if (!leaderboard || leaderboard.length === 0) {
+        el.leaderboardContainer.innerHTML = `
+          <div style="text-align: center; padding: 2.5rem; color: var(--text-secondary);">
+            <div style="font-size: 2.5rem; margin-bottom: 0.5rem;">⚔️</div>
+            <h4>No Battle Records Yet</h4>
+            <p style="font-size: 0.85rem; margin-top: 0.4rem;">Complete your first 1v1 multiplayer quiz battle to claim the #1 spot on the Supabase leaderboard!</p>
+          </div>
+        `;
+        return;
+      }
+
+      el.leaderboardContainer.innerHTML = `
+        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.88rem;">
+          <thead>
+            <tr style="border-bottom: 2px solid var(--border-color); color: var(--text-secondary);">
+              <th style="padding: 0.75rem 0.5rem;">Rank</th>
+              <th style="padding: 0.75rem 0.5rem;">Scholar</th>
+              <th style="padding: 0.75rem 0.5rem; text-align: right;">Points</th>
+              <th style="padding: 0.75rem 0.5rem; text-align: center;">Wins</th>
+              <th style="padding: 0.75rem 0.5rem; text-align: right;">Win %</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${leaderboard.map((row, idx) => {
+              const rankIcons = ['🥇', '🥈', '🥉'];
+              const rankDisplay = idx < 3 ? rankIcons[idx] : `#${idx + 1}`;
+              const winPct = row.battles_played > 0 
+                ? Math.round((row.battles_won / row.battles_played) * 100) 
+                : 0;
+              const name = row.profiles?.username || row.profiles?.email?.split('@')[0] || `Scholar ${idx + 1}`;
+
+              return `
+                <tr style="border-bottom: 1px solid var(--border-color); ${idx === 0 ? 'background: rgba(99,102,241,0.06); font-weight: 600;' : ''}">
+                  <td style="padding: 0.75rem 0.5rem; font-size: 1.05rem;">${rankDisplay}</td>
+                  <td style="padding: 0.75rem 0.5rem;">
+                    <div style="display: flex; align-items: center; gap: 0.5rem;">
+                      <div style="width: 28px; height: 28px; border-radius: 50%; background: var(--primary-color); color: white; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700;">
+                        ${name.substring(0, 2).toUpperCase()}
+                      </div>
+                      <span style="color: var(--text-primary); font-weight: 600;">${name}</span>
+                    </div>
+                  </td>
+                  <td style="padding: 0.75rem 0.5rem; text-align: right; color: var(--primary-color); font-weight: 700;">
+                    ${(row.total_points || 0).toLocaleString()}
+                  </td>
+                  <td style="padding: 0.75rem 0.5rem; text-align: center; color: var(--text-secondary);">
+                    ${row.battles_won || 0} / ${row.battles_played || 0}
+                  </td>
+                  <td style="padding: 0.75rem 0.5rem; text-align: right; font-weight: 600; color: ${winPct >= 60 ? '#10b981' : 'var(--text-secondary)'};">
+                    ${winPct}%
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      `;
+    } catch (err) {
+      el.leaderboardContainer.innerHTML = `
+        <div style="text-align: center; padding: 2rem; color: #ef4444;">
+          <p>⚠️ Error fetching leaderboard: ${err.message}</p>
+        </div>
+      `;
+    }
+  }
+
+  /**
+   * Bind DOM Click & Input Listeners
+   */
+  function bindEvents() {
+    // Leaderboard Modal (Supabase BattlePodium)
+    el.btnViewLeaderboard?.addEventListener('click', openLeaderboardModal);
+    el.btnPodiumLeaderboard?.addEventListener('click', openLeaderboardModal);
+    el.btnCloseLeaderboard?.addEventListener('click', () => {
+      if (el.leaderboardModal) el.leaderboardModal.style.display = 'none';
+    });
+    el.leaderboardModal?.addEventListener('click', (e) => {
+      if (e.target === el.leaderboardModal) {
+        el.leaderboardModal.style.display = 'none';
+      }
+    });
+
+    el.btnGenerateRoom?.addEventListener('click', createBattleRoom);
+    el.btnJoinRoom?.addEventListener('click', joinBattleRoom);
+
+    el.btnCopyCode?.addEventListener('click', () => {
+      const code = el.generatedRoomCode?.textContent;
+      if (code) {
+        navigator.clipboard.writeText(code).then(() => {
+          el.btnCopyCode.textContent = 'Copied! ✅';
+          setTimeout(() => el.btnCopyCode.textContent = 'Copy', 2000);
+        });
+      }
+    });
+
+    el.btnStartArena?.addEventListener('click', () => {
+      dispatchBattleAction('start');
+    });
+
+    // Auto-uppercase room code input
+    el.joinCodeInput?.addEventListener('input', (e) => {
+      e.target.value = e.target.value.toUpperCase();
+    });
+
+    // Rematch button
+    el.btnPlayRematch?.addEventListener('click', () => {
+      location.reload();
+    });
+
+    // Keyboard Shortcuts Navigation for 1v1 Battle Arena (1-4 or A-D)
+    document.addEventListener('keydown', (e) => {
+      // Don't trigger if typing in an input
+      if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+
+      if (el.arenaStage && el.arenaStage.style.display !== 'none' && !state.hasAnsweredRound) {
+        const keyMap = {
+          '1': 0, 'a': 0, 'A': 0,
+          '2': 1, 'b': 1, 'B': 1,
+          '3': 2, 'c': 2, 'C': 2,
+          '4': 3, 'd': 3, 'D': 3
+        };
+
+        if (keyMap[e.key] !== undefined) {
+          e.preventDefault();
+          submitAnswer(keyMap[e.key]);
+        }
+      }
+    });
+  }
+
+  // Initialize
+  document.addEventListener('DOMContentLoaded', () => {
+    initElements();
+    bindEvents();
+    initSupabaseIfAvailable();
+  });
+
+  // Global Export
+  window.FlashioraBattle = {
+    state,
+    createBattleRoom,
+    joinBattleRoom,
+    submitAnswer
+  };
+
+})();

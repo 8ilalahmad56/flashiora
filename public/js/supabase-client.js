@@ -1,0 +1,613 @@
+/**
+ * ===================================================================
+ * FLASHIORA — SUPABASE CLOUD DATABASE CLIENT & ORM ADAPTER
+ * Centralized Database Provider for ExpOutput, ResultCard, SM2Engine,
+ * BattlePodium, and Authentication
+ * ===================================================================
+ */
+
+(function () {
+  'use strict';
+
+  // State
+  let supabase = null;
+  let isReady = false;
+  let currentAuthUser = null;
+  const readyCallbacks = [];
+
+  /**
+   * Initialize Supabase Client dynamically from Server Config or Environment
+   */
+  async function init() {
+    try {
+      // 1. Fetch public credentials from /api/config
+      const res = await fetch('/api/config');
+      if (!res.ok) throw new Error('Could not fetch Supabase configuration.');
+      const config = await res.json();
+
+      const url = config.supabaseUrl;
+      const key = config.supabaseAnonKey;
+
+      if (url && key && !url.includes('your-project-id') && window.supabase && typeof window.supabase.createClient === 'function') {
+        supabase = window.supabase.createClient(url, key, {
+          auth: {
+            persistSession: true,
+            autoRefreshToken: true
+          }
+        });
+
+        // Listen for Auth changes
+        supabase.auth.onAuthStateChange(async (event, session) => {
+          currentAuthUser = session?.user || null;
+          if (window.FlashioraAuth && typeof window.FlashioraAuth.updateNavbar === 'function') {
+            window.FlashioraAuth.updateNavbar();
+          }
+        });
+
+        // Get initial session
+        const { data: { session } } = await supabase.auth.getSession();
+        currentAuthUser = session?.user || null;
+        isReady = true;
+
+        console.log('⚡ Supabase Cloud Database Connected Successfully.');
+      } else {
+        console.warn('⚠️ Supabase credentials not yet configured in server/.env. Database operations will prompt configuration.');
+      }
+    } catch (err) {
+      console.warn('⚠️ Supabase initialization error:', err.message);
+    } finally {
+      // Flush callbacks
+      readyCallbacks.forEach(cb => {
+        try { cb(supabase); } catch (e) { console.error(e); }
+      });
+      readyCallbacks.length = 0;
+    }
+  }
+
+  function onReady(cb) {
+    if (isReady && supabase) {
+      cb(supabase);
+    } else {
+      readyCallbacks.push(cb);
+    }
+  }
+
+  function getClient() {
+    return supabase;
+  }
+
+  /**
+   * Helper: Ensure Supabase client is connected
+   */
+  function assertClient() {
+    if (!supabase) {
+      throw new Error('Supabase Cloud Database is not connected. Please check your SUPABASE_URL and SUPABASE_ANON_KEY in server/.env.');
+    }
+    return supabase;
+  }
+
+  /**
+   * Helper: Get current user ID (Supabase Auth user or local auth profile)
+   */
+  async function getUserId() {
+    if (supabase) {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user?.id) return user.id;
+    }
+    const local = window.FlashioraAuth?.getUser();
+    if (local?.id) return local.id;
+    return null;
+  }
+
+  // ==============================================================
+  // 1. AUTHENTICATION SERVICE (Supabase Auth)
+  // ==============================================================
+  const AuthService = {
+    async signUp(email, password, username) {
+      const client = assertClient();
+      const { data, error } = await client.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { username }
+        }
+      });
+      if (error) throw error;
+
+      if (data.user) {
+        currentAuthUser = data.user;
+        // Upsert profile record
+        await client.from('profiles').upsert({
+          id: data.user.id,
+          username: username || email.split('@')[0],
+          email: email
+        });
+      }
+      return data;
+    },
+
+    async signIn(email, password) {
+      const client = assertClient();
+      const { data, error } = await client.auth.signInWithPassword({
+        email,
+        password
+      });
+      if (error) throw error;
+      currentAuthUser = data.user;
+      return data;
+    },
+
+    async signOut() {
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+      currentAuthUser = null;
+    },
+
+    async getUser() {
+      if (!supabase) return null;
+      const { data: { user } } = await supabase.auth.getUser();
+      return user;
+    }
+  };
+
+  // ==============================================================
+  // 2. EXPOUTPUT SERVICE (Document Explainer & Reader Persistence)
+  // ==============================================================
+  const ExpOutputService = {
+    /**
+     * Save generated explanation in Supabase
+     */
+    async saveOutput({ documentTitle, language, style, contentHtml, deckId = null }) {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) throw new Error('User must be signed in to save explanation outputs.');
+
+      const { data, error } = await client
+        .from('generated_outputs')
+        .insert([{
+          user_id: userId,
+          deck_id: deckId,
+          document_title: documentTitle,
+          language,
+          style,
+          content_html: contentHtml
+        }])
+        .select()
+        .single();
+
+      if (error) throw error;
+      return data;
+    },
+
+    /**
+     * Retrieve user's saved outputs
+     */
+    async getOutputs(limit = 20) {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) return [];
+
+      const { data, error } = await client
+        .from('generated_outputs')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (error) throw error;
+      return data || [];
+    },
+
+    /**
+     * Update saved explanation content
+     */
+    async updateOutput(id, { contentHtml }) {
+      const client = assertClient();
+      const userId = await getUserId();
+
+      const { data, error } = await client
+        .from('generated_outputs')
+        .update({
+          content_html: contentHtml,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', id)
+        .eq('user_id', userId)
+        .select()
+        .single();
+
+      if (error) throw error;
+      return data;
+    },
+
+    /**
+     * Delete saved explanation
+     */
+    async deleteOutput(id) {
+      const client = assertClient();
+      const userId = await getUserId();
+
+      const { error } = await client
+        .from('generated_outputs')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', userId);
+
+      if (error) throw error;
+      return true;
+    }
+  };
+
+  // ==============================================================
+  // 3. RESULTCARD SERVICE (Quiz Runner Result Cards & AI Diagnostics)
+  // ==============================================================
+  const ResultCardService = {
+    /**
+     * Save Quiz Result Card in Supabase
+     */
+    async saveResultCard({ quizTitle, totalQuestions, score, percentage, statusTitle, summaryText, questionsPayload, deckId = null }) {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) throw new Error('User must be signed in to save quiz results.');
+
+      const { data, error } = await client
+        .from('result_cards')
+        .insert([{
+          user_id: userId,
+          deck_id: deckId,
+          quiz_title: quizTitle,
+          total_questions: totalQuestions,
+          score,
+          percentage,
+          status_title: statusTitle,
+          summary_text: summaryText,
+          questions_payload: questionsPayload
+        }])
+        .select()
+        .single();
+
+      if (error) throw error;
+      return data;
+    },
+
+    /**
+     * Fetch user's saved result cards
+     */
+    async getResultCards(limit = 20) {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) return [];
+
+      const { data, error } = await client
+        .from('result_cards')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (error) throw error;
+      return data || [];
+    },
+
+    /**
+     * Fetch single result card by ID
+     */
+    async getResultCardById(id) {
+      const client = assertClient();
+      const { data, error } = await client
+        .from('result_cards')
+        .select('*')
+        .eq('id', id)
+        .single();
+
+      if (error) throw error;
+      return data;
+    },
+
+    /**
+     * Delete result card
+     */
+    async deleteResultCard(id) {
+      const client = assertClient();
+      const userId = await getUserId();
+
+      const { error } = await client
+        .from('result_cards')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', userId);
+
+      if (error) throw error;
+      return true;
+    }
+  };
+
+  // ==============================================================
+  // 4. SM2ENGINE SERVICE (Decks, Flashcards & Spaced Repetition)
+  // ==============================================================
+  const SM2Service = {
+    /**
+     * Fetch all user decks from Supabase
+     */
+    async getDecks() {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) return [];
+
+      const { data, error } = await client
+        .from('decks')
+        .select(`
+          *,
+          flashcards (*)
+        `)
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      return data || [];
+    },
+
+    /**
+     * Create a new deck in Supabase
+     */
+    async createDeck({ title, subject = 'General', description = '', sourceFileName = '', charCount = 0, pageCount = 1, rawText = '' }) {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) throw new Error('User must be signed in to create decks.');
+
+      const { data, error } = await client
+        .from('decks')
+        .insert([{
+          user_id: userId,
+          title,
+          subject,
+          description,
+          source_file_name: sourceFileName,
+          char_count: charCount,
+          page_count: pageCount,
+          raw_text: rawText
+        }])
+        .select()
+        .single();
+
+      if (error) throw error;
+      return data;
+    },
+
+    /**
+     * Delete deck from Supabase
+     */
+    async deleteDeck(deckId) {
+      const client = assertClient();
+      const userId = await getUserId();
+
+      const { error } = await client
+        .from('decks')
+        .delete()
+        .eq('id', deckId)
+        .eq('user_id', userId);
+
+      if (error) throw error;
+      return true;
+    },
+
+    /**
+     * Fetch flashcards for a deck (or all cards)
+     */
+    async getFlashcards(deckId = null, filter = 'all') {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) return [];
+
+      let query = client
+        .from('flashcards')
+        .select('*')
+        .eq('user_id', userId);
+
+      if (deckId) {
+        query = query.eq('deck_id', deckId);
+      }
+
+      if (filter === 'due') {
+        const todayStr = new Date().toISOString().split('T')[0];
+        query = query.lte('next_review_date', todayStr);
+      }
+
+      const { data, error } = await query.order('created_at', { ascending: true });
+      if (error) throw error;
+      return data || [];
+    },
+
+    /**
+     * Create a new flashcard
+     */
+    async createFlashcard({ deckId, question, expectedAnswer, hint = '' }) {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) throw new Error('User must be signed in to create flashcards.');
+
+      const { data, error } = await client
+        .from('flashcards')
+        .insert([{
+          deck_id: deckId,
+          user_id: userId,
+          question,
+          expected_answer: expectedAnswer,
+          hint,
+          easiness_factor: 2.50,
+          repetitions: 0,
+          interval_days: 0,
+          next_review_date: new Date().toISOString().split('T')[0]
+        }])
+        .select()
+        .single();
+
+      if (error) throw error;
+      return data;
+    },
+
+    /**
+     * Save SM-2 review progress update
+     */
+    async saveCardReview({ cardId, qualityScore, semanticScore, grade, feedback, easinessFactor, repetitions, intervalDays, nextReviewDate }) {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) throw new Error('User must be signed in to record review progress.');
+
+      // 1. Update card row in flashcards table
+      const { data: updatedCard, error: cardError } = await client
+        .from('flashcards')
+        .update({
+          easiness_factor: easinessFactor,
+          repetitions: repetitions,
+          interval_days: intervalDays,
+          next_review_date: nextReviewDate,
+          last_reviewed_date: new Date().toISOString().split('T')[0],
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', cardId)
+        .eq('user_id', userId)
+        .select()
+        .single();
+
+      if (cardError) throw cardError;
+
+      // 2. Insert into review_history table
+      const { error: histError } = await client
+        .from('review_history')
+        .insert([{
+          card_id: cardId,
+          user_id: userId,
+          quality_score: qualityScore,
+          semantic_score: semanticScore,
+          grade: grade,
+          feedback: feedback
+        }]);
+
+      if (histError) console.warn('Could not record review history:', histError);
+
+      return updatedCard;
+    },
+
+    /**
+     * Fetch user's persistent learning progress
+     */
+    async getLearningProgress() {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) return null;
+
+      const { data, error } = await client
+        .from('learning_progress')
+        .select('*')
+        .eq('user_id', userId)
+        .single();
+
+      if (error && error.code !== 'PGRST116') throw error;
+      return data;
+    }
+  };
+
+  // ==============================================================
+  // 5. BATTLEPODIUM SERVICE (1v1 Match Records & Global Leaderboard)
+  // ==============================================================
+  const BattlePodiumService = {
+    /**
+     * Save completed match record
+     */
+    async saveBattleRecord({ roomCode, subject, hostName, guestName, hostScore, guestScore, winnerName, totalRounds = 4, matchData = {} }) {
+      const client = assertClient();
+      const userId = await getUserId();
+
+      const { data, error } = await client
+        .from('battle_sessions')
+        .insert([{
+          room_code: roomCode,
+          subject,
+          host_id: userId || null,
+          host_name: hostName,
+          guest_name: guestName,
+          host_score: hostScore,
+          guest_score: guestScore,
+          winner_name: winnerName,
+          total_rounds: totalRounds,
+          match_data: matchData
+        }])
+        .select()
+        .single();
+
+      if (error) console.warn('Could not save battle session in Supabase:', error);
+      return data;
+    },
+
+    /**
+     * Fetch dynamic global leaderboard
+     */
+    async getLeaderboard(limit = 20) {
+      const client = assertClient();
+      const { data, error } = await client
+        .from('leaderboard')
+        .select('*')
+        .order('total_points', { ascending: false })
+        .limit(limit);
+
+      if (error) throw error;
+      return data || [];
+    },
+
+    /**
+     * Update user's points and match count on the leaderboard
+     */
+    async updateUserPoints(pointsEarned, didWin = false) {
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) return;
+
+      // Fetch existing entry
+      const { data: current } = await client
+        .from('leaderboard')
+        .select('*')
+        .eq('user_id', userId)
+        .single();
+
+      const newPoints = (current?.total_points || 0) + pointsEarned;
+      const newMatches = (current?.matches_played || 0) + 1;
+      const newWins = (current?.matches_won || 0) + (didWin ? 1 : 0);
+      const newWinRate = newMatches > 0 ? Math.round((newWins / newMatches) * 100) : 0;
+
+      const { data, error } = await client
+        .from('leaderboard')
+        .upsert({
+          user_id: userId,
+          username: current?.username || window.FlashioraAuth?.getUser()?.name || 'Player',
+          total_points: newPoints,
+          matches_played: newMatches,
+          matches_won: newWins,
+          win_rate: newWinRate,
+          updated_at: new Date().toISOString()
+        })
+        .select()
+        .single();
+
+      if (error) console.warn('Could not update leaderboard entry:', error);
+      return data;
+    }
+  };
+
+  // Start initialization
+  init();
+
+  // Export to Global
+  window.FlashioraSupabase = {
+    init,
+    onReady,
+    getClient,
+    isReady: () => isReady && Boolean(supabase),
+    Auth: AuthService,
+    ExpOutput: ExpOutputService,
+    ResultCard: ResultCardService,
+    SM2Engine: SM2Service,
+    BattlePodium: BattlePodiumService
+  };
+})();

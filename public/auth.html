@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Secure Login and Registration for Flashiora AI Study Platform">
+  <title>Authentication — Flashiora</title>
+  
+  <!-- CSS Stylesheets -->
+  <link rel="stylesheet" href="css/variables.css">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/auth.css">
+</head>
+<body>
+
+  <!-- Top Navigation Bar -->
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="index.html" class="nav-brand">
+        <span class="brand-icon"><img src="assets/flashiora-64.png" alt="Flashiora Logo"></span>
+        <span>Flashiora</span>
+      </a>
+
+      <div class="nav-actions">
+        <button id="theme-toggle-btn" class="theme-toggle-btn" title="Toggle Light/Dark Theme">🌙</button>
+        <a href="index.html" class="btn btn-outline btn-sm">Back to Home</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Authentication Section -->
+  <main class="auth-wrapper">
+    <div class="auth-card">
+      
+      <!-- Brand & Header -->
+      <div class="auth-header">
+        <div class="auth-logo"><img src="assets/flashiora-128.png" alt="Flashiora Logo"></div>
+        <h1 class="auth-title">Welcome to Flashiora</h1>
+        <p class="auth-subtitle">Master your subjects with active recall & intelligent quizzes</p>
+      </div>
+
+      <!-- Tab Switcher: Login / Sign Up -->
+      <div class="auth-tabs" role="tablist">
+        <button id="tab-login-btn" class="auth-tab-btn active" role="tab" aria-selected="true" aria-controls="login-form">
+          <span>Sign In</span>
+        </button>
+        <button id="tab-signup-btn" class="auth-tab-btn" role="tab" aria-selected="false" aria-controls="signup-form">
+          <span>Create Account</span>
+        </button>
+      </div>
+
+      <!-- Feedback Alert Box -->
+      <div id="auth-alert" class="auth-alert" role="alert">
+        <span id="alert-icon">⚠️</span>
+        <span id="alert-msg">Error message goes here</span>
+      </div>
+
+      <!-- ==========================================
+           FORM 1: SIGN IN (LOGIN)
+           ========================================== -->
+      <form id="login-form" class="auth-form active" novalidate>
+        
+        <!-- Email Input -->
+        <div class="form-group">
+          <label for="login-email" class="form-label">Email Address</label>
+          <div class="input-icon-wrapper">
+            <span class="input-icon-prefix">✉️</span>
+            <input 
+              type="email" 
+              id="login-email" 
+              class="form-input" 
+              placeholder="student@university.edu" 
+              required 
+              autocomplete="email"
+            >
+          </div>
+        </div>
+
+        <!-- Password Input -->
+        <div class="form-group">
+          <div class="form-label">
+            <label for="login-password">Password</label>
+            <a href="#" class="forgot-password-link">Forgot?</a>
+          </div>
+          <div class="input-icon-wrapper">
+            <span class="input-icon-prefix">🔒</span>
+            <input 
+              type="password" 
+              id="login-password" 
+              class="form-input" 
+              placeholder="••••••••••••" 
+              required 
+              autocomplete="current-password"
+            >
+            <button type="button" class="password-toggle-btn" aria-label="Toggle password visibility">👁️</button>
+          </div>
+        </div>
+
+        <!-- Remember Me Checkbox -->
+        <div class="form-options-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="remember-me" class="custom-checkbox">
+            <span>Keep me signed in</span>
+          </label>
+        </div>
+
+        <!-- Submit Button -->
+        <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">
+          <span>Sign In to Dashboard</span>
+          <span>→</span>
+        </button>
+      </form>
+
+      <!-- ==========================================
+           FORM 2: CREATE ACCOUNT (SIGN UP)
+           ========================================== -->
+      <form id="signup-form" class="auth-form" novalidate>
+        
+        <!-- Full Name -->
+        <div class="form-group">
+          <label for="signup-name" class="form-label">Full Name</label>
+          <div class="input-icon-wrapper">
+            <span class="input-icon-prefix">👤</span>
+            <input 
+              type="text" 
+              id="signup-name" 
+              class="form-input" 
+              placeholder="Alex Turner" 
+              required 
+              autocomplete="name"
+            >
+          </div>
+        </div>
+
+        <!-- Email -->
+        <div class="form-group">
+          <label for="signup-email" class="form-label">Email Address</label>
+          <div class="input-icon-wrapper">
+            <span class="input-icon-prefix">✉️</span>
+            <input 
+              type="email" 
+              id="signup-email" 
+              class="form-input" 
+              placeholder="student@university.edu" 
+              required 
+              autocomplete="email"
+            >
+          </div>
+        </div>
+
+        <!-- Password -->
+        <div class="form-group">
+          <label for="signup-password" class="form-label">Create Password</label>
+          <div class="input-icon-wrapper">
+            <span class="input-icon-prefix">🔒</span>
+            <input 
+              type="password" 
+              id="signup-password" 
+              class="form-input" 
+              placeholder="At least 8 characters" 
+              required 
+              autocomplete="new-password"
+            >
+            <button type="button" class="password-toggle-btn" aria-label="Toggle password visibility">👁️</button>
+          </div>
+          
+          <!-- Live Password Strength Meter -->
+          <div class="password-strength-container">
+            <div class="password-strength-bar">
+              <div id="password-strength-fill" class="password-strength-fill"></div>
+            </div>
+            <span id="password-strength-text" class="password-strength-text">Password strength</span>
+          </div>
+        </div>
+
+        <!-- Confirm Password -->
+        <div class="form-group">
+          <label for="signup-confirm-password" class="form-label">Confirm Password</label>
+          <div class="input-icon-wrapper">
+            <span class="input-icon-prefix">🛡️</span>
+            <input 
+              type="password" 
+              id="signup-confirm-password" 
+              class="form-input" 
+              placeholder="Repeat your password" 
+              required 
+              autocomplete="new-password"
+            >
+          </div>
+        </div>
+
+        <!-- Terms Agreement -->
+        <div class="form-options-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="terms-agree" class="custom-checkbox" required>
+            <span>I agree to the <a href="#">Terms & Privacy</a></span>
+          </label>
+        </div>
+
+        <!-- Submit Button -->
+        <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">
+          <span>Create Free Account</span>
+          <span>✨</span>
+        </button>
+      </form>
+
+      <!-- Social Login Separator -->
+      <div class="auth-divider">
+        <span>or continue with</span>
+      </div>
+
+      <!-- Social Logins (Google / GitHub) -->
+      <div class="social-buttons">
+        <button type="button" class="btn-social">
+          <span>🌐</span>
+          <span>Google</span>
+        </button>
+        <button type="button" class="btn-social">
+          <span>🐙</span>
+          <span>GitHub</span>
+        </button>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/supabase-client.js"></script>
+  <script src="js/theme.js"></script>
+  <script>
+    // Tab switching logic (Vanilla JS)
+    const loginTabBtn = document.getElementById('tab-login-btn');
+    const signupTabBtn = document.getElementById('tab-signup-btn');
+    const loginForm = document.getElementById('login-form');
+    const signupForm = document.getElementById('signup-form');
+    const authAlert = document.getElementById('auth-alert');
+    const alertMsg = document.getElementById('alert-msg');
+
+    function switchTab(isLogin) {
+      if (isLogin) {
+        loginTabBtn.classList.add('active');
+        signupTabBtn.classList.remove('active');
+        loginForm.classList.add('active');
+        signupForm.classList.remove('active');
+      } else {
+        signupTabBtn.classList.add('active');
+        loginTabBtn.classList.remove('active');
+        signupForm.classList.add('active');
+        loginForm.classList.remove('active');
+      }
+      authAlert.classList.remove('active');
+    }
+
+    loginTabBtn.addEventListener('click', () => switchTab(true));
+    signupTabBtn.addEventListener('click', () => switchTab(false));
+
+    // Show/Hide Password Toggle
+    document.querySelectorAll('.password-toggle-btn').forEach(btn => {
+      btn.addEventListener('click', function () {
+        const input = this.previousElementSibling;
+        if (input.type === 'password') {
+          input.type = 'text';
+          this.textContent = '🙈';
+        } else {
+          input.type = 'password';
+          this.textContent = '👁️';
+        }
+      });
+    });
+
+    // Dynamic Password Strength Meter
+    const signupPasswordInput = document.getElementById('signup-password');
+    const strengthFill = document.getElementById('password-strength-fill');
+    const strengthText = document.getElementById('password-strength-text');
+
+    signupPasswordInput.addEventListener('input', function () {
+      const val = this.value;
+      strengthFill.className = 'password-strength-fill';
+      
+      if (val.length === 0) {
+        strengthFill.style.width = '0%';
+        strengthText.textContent = 'Password strength';
+        return;
+      }
+
+      if (val.length < 6) {
+        strengthFill.classList.add('weak');
+        strengthText.textContent = 'Weak (minimum 6 characters)';
+      } else if (val.length < 10 || !/[A-Z]/.test(val) || !/[0-9]/.test(val)) {
+        strengthFill.classList.add('medium');
+        strengthText.textContent = 'Medium (add numbers & uppercase)';
+      } else {
+        strengthFill.classList.add('strong');
+        strengthText.textContent = 'Strong password! 🚀';
+      }
+    });
+
+    // Form submission validation & Supabase Cloud Auth
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('login-email').value.trim();
+      const pass = document.getElementById('login-password').value;
+      if (!email || !pass) {
+        authAlert.className = 'auth-alert danger active';
+        alertMsg.textContent = 'Please enter both your email and password.';
+        return;
+      }
+
+      const submitBtn = loginForm.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Signing In to Cloud...</span>';
+      }
+
+      authAlert.className = 'auth-alert active';
+      alertMsg.textContent = 'Authenticating with Supabase Cloud Auth...';
+
+      try {
+        let displayName = email.split('@')[0];
+        let userId = null;
+
+        if (window.FlashioraSupabase && window.FlashioraSupabase.Auth) {
+          const authData = await window.FlashioraSupabase.Auth.signIn(email, pass);
+          if (authData && authData.user) {
+            userId = authData.user.id;
+            displayName = authData.user.user_metadata?.username || displayName;
+          }
+        }
+
+        const userData = {
+          id: userId,
+          name: displayName,
+          email: email,
+          initials: displayName.slice(0, 2).toUpperCase(),
+          loggedIn: true,
+          loginAt: Date.now()
+        };
+        localStorage.setItem('flashiora_user', JSON.stringify(userData));
+
+        authAlert.className = 'auth-alert success active';
+        alertMsg.textContent = `Welcome back, ${displayName}! Redirecting...`;
+
+        const targetUrl = sessionStorage.getItem('flashiora_redirect_after_login') || 'index.html';
+        sessionStorage.removeItem('flashiora_redirect_after_login');
+        setTimeout(() => window.location.href = targetUrl, 800);
+      } catch (err) {
+        authAlert.className = 'auth-alert danger active';
+        alertMsg.textContent = 'Login failed: ' + (err.message || 'Invalid credentials');
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = '<span>Sign In to Flashiora</span><span>→</span>';
+        }
+      }
+    });
+
+    signupForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('signup-name').value.trim();
+      const email = document.getElementById('signup-email').value.trim();
+      const pass = signupPasswordInput.value;
+      const confirm = document.getElementById('signup-confirm-password').value;
+
+      if (!name || !email || !pass) {
+        authAlert.className = 'auth-alert danger active';
+        alertMsg.textContent = 'Please fill in all required fields.';
+        return;
+      }
+
+      if (pass !== confirm) {
+        authAlert.className = 'auth-alert danger active';
+        alertMsg.textContent = 'Passwords do not match. Please re-enter.';
+        return;
+      }
+
+      const submitBtn = signupForm.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Creating Cloud Account...</span>';
+      }
+
+      authAlert.className = 'auth-alert active';
+      alertMsg.textContent = 'Registering user with Supabase Cloud Auth...';
+
+      try {
+        let userId = null;
+        if (window.FlashioraSupabase && window.FlashioraSupabase.Auth) {
+          const authData = await window.FlashioraSupabase.Auth.signUp(email, pass, name);
+          if (authData && authData.user) {
+            userId = authData.user.id;
+          }
+        }
+
+        const userData = {
+          id: userId,
+          name: name,
+          email: email,
+          initials: name.slice(0, 2).toUpperCase(),
+          loggedIn: true,
+          loginAt: Date.now()
+        };
+        localStorage.setItem('flashiora_user', JSON.stringify(userData));
+
+        authAlert.className = 'auth-alert success active';
+        alertMsg.textContent = `Account created successfully in Supabase! Welcome, ${name}.`;
+
+        const targetUrl = sessionStorage.getItem('flashiora_redirect_after_login') || 'index.html';
+        sessionStorage.removeItem('flashiora_redirect_after_login');
+        setTimeout(() => window.location.href = targetUrl, 900);
+      } catch (err) {
+        authAlert.className = 'auth-alert danger active';
+        alertMsg.textContent = 'Registration failed: ' + (err.message || 'Could not register');
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = '<span>Create Free Account</span><span>→</span>';
+        }
+      }
+    });
+  </script>
+</body>
+</html>

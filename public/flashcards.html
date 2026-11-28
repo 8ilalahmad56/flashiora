@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Flashiora Interactive 3D Active Recall Flashcards with AI Semantic Grading & SM-2 Spaced Repetition">
+  <title>Smart Flashcards — Flashiora</title>
+  
+  <!-- CSS Stylesheets -->
+  <link rel="stylesheet" href="css/variables.css">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/flashcards.css">
+</head>
+<body>
+
+  <!-- Navigation Bar -->
+  <header class="navbar">
+    <div class="container nav-container">
+      <a href="index.html" class="nav-brand">
+        <span class="brand-icon"><img src="assets/flashiora-64.png" alt="Flashiora Logo"></span>
+        <span>Flashiora</span>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="index.html" class="nav-link">Dashboard</a></li>
+          <li><a href="flashcards.html" class="nav-link active">Flashcards</a></li>
+          <li><a href="quiz.html" class="nav-link">AI Quiz</a></li>
+          <li><a href="reader.html" class="nav-link">PDF Reader</a></li>
+          <li><a href="battle.html" class="nav-link">1v1 Battle</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle-btn" class="theme-toggle-btn" title="Toggle Light/Dark Theme">🌙</button>
+        <a href="auth.html" class="user-profile-menu">
+          <div class="user-avatar">AT</div>
+          <span>Alex Turner</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Flashcard Workspace -->
+  <main class="main-content">
+    <div class="container">
+      <div class="flashcards-layout">
+        
+        <!-- Deck Switcher & Review Mode Filter Strip -->
+        <div class="deck-switcher-strip">
+          <div class="deck-select-group">
+            <label for="deck-selector" class="deck-select-label">Deck:</label>
+            <select id="deck-selector" class="deck-dropdown" aria-label="Choose Subject Deck">
+              <!-- Populated dynamically by flashcards.js -->
+            </select>
+          </div>
+
+          <div class="deck-filter-tabs" role="tablist" aria-label="Review Mode">
+            <button type="button" id="tab-due-today" class="tab-filter-btn active" role="tab" aria-selected="true">
+              Due Today <span class="tab-badge" id="badge-due-count">0</span>
+            </button>
+            <button type="button" id="tab-all-cards" class="tab-filter-btn" role="tab" aria-selected="false">
+              All Cards <span class="tab-badge" id="badge-total-count">0</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Header Statistics Bar -->
+        <div class="study-stats-bar">
+          <div class="stat-item">
+            <span class="stat-label">Subject Deck</span>
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <span id="deck-title-display" class="stat-value" style="font-size: 1.05rem;">Loading Deck...</span>
+              <span id="supabase-cloud-badge" class="badge" style="font-size: 0.72rem; padding: 0.2rem 0.55rem; background: rgba(99,102,241,0.12); color: var(--primary-color);">☁️ Cloud Syncing...</span>
+            </div>
+          </div>
+
+          <div class="stat-item" style="text-align: center;">
+            <span class="stat-label">Progress</span>
+            <span id="card-counter" class="stat-value">Card 1 of 5</span>
+          </div>
+
+          <div class="stat-item" style="text-align: right;">
+            <span class="stat-label">SM-2 Due / Mastery</span>
+            <span class="stat-value" style="font-size: 1.05rem;">
+              <span id="stat-due-count" style="color: var(--primary);">0</span> Due · 
+              <span id="stat-mastery-pct" style="color: var(--text-muted);">0%</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="deck-progress-container">
+          <div id="deck-progress-bar" class="deck-progress-fill" style="width: 20%;"></div>
+        </div>
+
+        <!-- ==============================================================
+             3D FLASHCARD PERSPECTIVE SCENE & CONTAINER
+             ============================================================== -->
+        <div id="flashcard-scene-container" class="flashcard-scene">
+          <div id="study-card" class="flashcard-card">
+            
+            <!-- ---------------- CARD FRONT FACE ---------------- -->
+            <div class="card-face card-front">
+              <div>
+                <div class="card-top-row">
+                  <span class="badge badge-secondary">Active Recall Mode</span>
+                  <div class="hint-toggle-wrapper">
+                    <button type="button" id="btn-toggle-hint" class="btn-hint">
+                      <span>💡 Show Hint</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="card-question-box">
+                  <h2 id="card-question-text" class="card-question-title">
+                    Loading question...
+                  </h2>
+                  <div id="card-hint-text" class="card-hint-box" style="display: none;">
+                    Hint text goes here.
+                  </div>
+                </div>
+
+                <!-- Interactive User Answer Box (Active Recall Enforced) -->
+                <div class="active-recall-section">
+                  <label for="user-answer-input" class="active-recall-label">
+                    <span>✍️ Type your answer in your own words before flipping:</span>
+                  </label>
+                  <textarea 
+                    id="user-answer-input" 
+                    class="active-recall-textarea" 
+                    placeholder="Type your response here (Ctrl+Enter to check)..."
+                    rows="3"
+                  ></textarea>
+                </div>
+              </div>
+
+              <!-- Front Action Footer -->
+              <div class="front-actions">
+                <span style="font-size: 0.85rem; color: var(--text-muted);">
+                  AI evaluates conceptual meaning (tolerates typos &amp; synonyms).
+                </span>
+                <button id="btn-check-and-flip" class="btn btn-primary btn-lg">
+                  <span>Check Answer &amp; Flip</span>
+                  <span>🔄</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- ---------------- CARD BACK FACE ---------------- -->
+            <div class="card-face card-back">
+              <div>
+                <!-- Dynamic AI Evaluation Banner -->
+                <div id="ai-eval-banner" class="ai-evaluation-banner correct">
+                  <div class="ai-eval-title">
+                    <span id="ai-eval-icon">✅</span>
+                    <span id="ai-eval-status">Conceptually Correct!</span>
+                  </div>
+                  <div class="ai-score-pill">
+                    <span id="ai-eval-score">88%</span> Semantic Match
+                  </div>
+                </div>
+
+                <!-- Comparison Grid -->
+                <div class="comparison-grid">
+                  <div class="answer-box">
+                    <div class="answer-box-title">Your Typed Answer</div>
+                    <div id="display-user-answer" class="answer-box-content">
+                      "..."
+                    </div>
+                  </div>
+
+                  <div class="answer-box">
+                    <div class="answer-box-title">Model Reference Answer</div>
+                    <div id="display-expected-answer" class="answer-box-content">
+                      "..."
+                    </div>
+                  </div>
+                </div>
+
+                <!-- AI Critique & Feedback -->
+                <div class="ai-critique-box">
+                  <div class="ai-critique-title">
+                    <span>🤖 AI Feedback</span>
+                  </div>
+                  <div id="display-ai-critique" class="ai-critique-text">
+                    ...
+                  </div>
+                </div>
+              </div>
+
+              <!-- SM-2 Spaced Repetition Rating Buttons -->
+              <div class="sm2-rating-section">
+                <div class="sm2-rating-title">
+                  <span>SM-2 Memory Rating (Dynamic Review Intervals)</span>
+                  <span style="color: var(--primary);">Select Quality</span>
+                </div>
+                <div id="sm2-buttons-row" class="sm2-buttons-row">
+                  <!-- Populated dynamically with live next-interval calculations -->
+                </div>
+              </div>
+
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Completion / All Caught Up Screen -->
+        <div id="deck-completion-card" class="deck-completion-container"></div>
+
+        <!-- Navigation Controls Below Card -->
+        <div id="flashcards-nav-controls" class="flashcards-nav-controls">
+          <button id="btn-prev-card" class="btn btn-outline" disabled>
+            <span>← Previous</span>
+          </button>
+          <button id="btn-flip-toggle" class="btn btn-outline" disabled>
+            <span>Flip Card Back</span>
+          </button>
+          <button id="btn-next-card" class="btn btn-primary">
+            <span>Next Card →</span>
+          </button>
+        </div>
+
+        <!-- Keyboard Shortcuts Indicator (Phase 7) -->
+        <div style="text-align: center; margin-top: 1rem;">
+          <span class="badge badge-secondary" style="font-size: 0.8rem; font-weight: 600;">
+            ⌨️ Keyboard Shortcuts: <strong>Space</strong> Flip Card | <strong>Ctrl+Enter</strong> Submit Answer | <strong>← / →</strong> Navigate
+          </span>
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/supabase-client.js"></script>
+  <script src="js/theme.js"></script>
+  <script src="js/sm2.js"></script>
+  <script src="js/streak.js"></script>
+  <script src="js/auth-guard.js"></script>
+  <script src="js/flashcards.js"></script>
+</body>
+</html>

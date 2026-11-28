@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "cleanUrls": true,
+  "public": true,
+  "rewrites": [
+    { "source": "/", "destination": "/public/index.html" },
+    { "source": "/auth", "destination": "/public/auth.html" },
+    { "source": "/flashcards", "destination": "/public/flashcards.html" },
+    { "source": "/quiz", "destination": "/public/quiz.html" },
+    { "source": "/reader", "destination": "/public/reader.html" },
+    { "source": "/battle", "destination": "/public/battle.html" },
+    { "source": "/(.*)", "destination": "/public/$1" }
+  ]
+}
