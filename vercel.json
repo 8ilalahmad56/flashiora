@@ -3,6 +3,7 @@
   "cleanUrls": true,
   "public": true,
   "rewrites": [
+    { "source": "/api/(.*)", "destination": "https://flashiora-backend.onrender.com/api/$1" },
     { "source": "/", "destination": "/public/index.html" },
     { "source": "/auth", "destination": "/public/auth.html" },
     { "source": "/flashcards", "destination": "/public/flashcards.html" },
