@@ -745,6 +745,15 @@
         </div>
       `;
 
+      if (window.FlashioraNotify && count > 0) {
+        window.FlashioraNotify.notify({
+          title: 'Review Complete! 🎉',
+          message: `You completed your study session for "${deck?.title || 'deck'}"!`,
+          link: 'flashcards.html',
+          icon: '🎉'
+        });
+      }
+
       document.getElementById('btn-browse-all-cards')?.addEventListener('click', () => {
         state.activeFilter = 'all';
         state.currentIndex = 0;

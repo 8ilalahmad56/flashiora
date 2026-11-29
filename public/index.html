@@ -295,6 +295,7 @@
   <!-- Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/supabase-client.js"></script>
+  <script src="js/notifications.js"></script>
   <script src="js/theme.js"></script>
   <script src="js/streak.js"></script>
   <script src="js/auth-guard.js"></script>
@@ -380,6 +381,16 @@
             // Log activity in streak tracker
             if (window.FlashioraTracker && typeof window.FlashioraTracker.logActivity === 'function') {
               window.FlashioraTracker.logActivity('deck_upload');
+            }
+
+            // Trigger Notification
+            if (window.FlashioraNotify) {
+              window.FlashioraNotify.notify({
+                title: 'Document Ready! 📁',
+                message: `"${file.name}" was uploaded and converted into a study deck!`,
+                link: 'flashcards.html',
+                icon: '📁'
+              });
             }
 
             await renderUserDecks();

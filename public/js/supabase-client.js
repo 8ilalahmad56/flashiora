@@ -36,9 +36,33 @@
           }
         });
 
-        // Listen for Auth changes
+        // Listen for Auth changes (including OAuth Google login callback)
         supabase.auth.onAuthStateChange(async (event, session) => {
           currentAuthUser = session?.user || null;
+          if (session?.user) {
+            const u = session.user;
+            const displayName = u.user_metadata?.full_name || u.user_metadata?.name || u.user_metadata?.username || u.email?.split('@')[0] || 'User';
+            const userData = {
+              id: u.id,
+              name: displayName,
+              email: u.email,
+              initials: displayName.slice(0, 2).toUpperCase(),
+              loggedIn: true,
+              loginAt: Date.now()
+            };
+            localStorage.setItem('flashiora_user', JSON.stringify(userData));
+
+            // Upsert profile record
+            try {
+              await supabase.from('profiles').upsert({
+                id: u.id,
+                username: displayName,
+                email: u.email || ''
+              });
+            } catch (e) {
+              // Non-critical profile upsert
+            }
+          }
           if (window.FlashioraAuth && typeof window.FlashioraAuth.updateNavbar === 'function') {
             window.FlashioraAuth.updateNavbar();
           }
@@ -134,6 +158,23 @@
       });
       if (error) throw error;
       currentAuthUser = data.user;
+      return data;
+    },
+
+    async signInWithGoogle() {
+      const client = assertClient();
+      // Ensure redirect lands on index.html
+      const currentPath = window.location.pathname;
+      const basePath = currentPath.substring(0, currentPath.lastIndexOf('/') + 1);
+      const redirectUrl = window.location.origin + basePath + 'index.html';
+
+      const { data, error } = await client.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: redirectUrl
+        }
+      });
+      if (error) throw error;
       return data;
     },
 

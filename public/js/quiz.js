@@ -228,6 +228,17 @@
     state.userAnswers = {};
     state.quizStartTime = Date.now();
 
+    // Trigger notification: Quiz is ready!
+    if (window.FlashioraNotify) {
+      const topicName = el.topicSelect?.options[el.topicSelect.selectedIndex]?.text || 'Study Notes';
+      window.FlashioraNotify.notify({
+        title: 'AI Quiz Ready! 📝',
+        message: `Your ${state.activeQuestions.length}-question quiz on "${topicName}" is ready!`,
+        link: 'quiz.html',
+        icon: '📝'
+      });
+    }
+
     state.isGenerating = false;
     el.btnStartQuiz.disabled = false;
     el.btnStartQuiz.innerHTML = '<span>Generate &amp; Start Quiz</span><span>🚀</span>';
@@ -381,6 +392,16 @@
 
     // Render Question Breakdown with "Explain Why" buttons
     renderBreakdownList();
+
+    // Trigger Notification: Quiz Completed
+    if (window.FlashioraNotify) {
+      window.FlashioraNotify.notify({
+        title: 'Quiz Finished! 🏆',
+        message: `You scored ${correctCount}/${total} (${successRate}%). Result card saved!`,
+        link: 'quiz.html',
+        icon: '🏆'
+      });
+    }
 
     // Persist Result Card to Supabase Cloud Database (Module B: ResultCard)
     saveResultCardToSupabase(correctCount, total, successRate);
@@ -658,6 +679,16 @@
     el.modalCorrectReason.textContent = explanation.why_correct;
     el.modalWrongReason.textContent = explanation.why_incorrect;
     el.modalMemoryTip.textContent = `"${explanation.memory_rule}"`;
+
+    // Trigger Notification: Explanation Ready
+    if (window.FlashioraNotify) {
+      window.FlashioraNotify.notify({
+        title: 'Explanation Ready! 💡',
+        message: `AI diagnostic breakdown for Question #${idx + 1} is ready!`,
+        link: 'quiz.html',
+        icon: '💡'
+      });
+    }
   }
 
   /**
@@ -697,6 +728,15 @@
             triggerBtn.innerHTML = '<span>✓ Saved to Supabase!</span>';
             triggerBtn.classList.remove('btn-outline');
             triggerBtn.classList.add('btn-success');
+          }
+
+          if (window.FlashioraNotify) {
+            window.FlashioraNotify.notify({
+              title: 'Flashcard Saved! 🎴',
+              message: 'Missed MCQ converted into an SM-2 active recall card.',
+              link: 'flashcards.html',
+              icon: '🎴'
+            });
           }
           return;
         }

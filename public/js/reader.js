@@ -163,6 +163,18 @@ If q >= 3:
     if (window.FlashioraTracker && typeof window.FlashioraTracker.logActivity === 'function') {
       window.FlashioraTracker.logActivity('reader_session');
     }
+
+    // Trigger Notification: Explanation Ready
+    if (window.FlashioraNotify) {
+      const doc = getActiveDoc();
+      const langName = state.selectedLanguage === 'ur' ? 'Roman Urdu' : 'English';
+      window.FlashioraNotify.notify({
+        title: 'Explanation Ready! 📖',
+        message: `Your explanation for "${doc?.title || 'Document'}" (${langName}) is ready to read!`,
+        link: 'reader.html',
+        icon: '📖'
+      });
+    }
   }
 
   /**
