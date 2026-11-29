@@ -15,70 +15,88 @@
   let currentAuthUser = null;
   const readyCallbacks = [];
 
+  // Public project credentials for instant zero-latency initialization
+  const FALLBACK_SUPABASE_URL = 'https://vrsxsjosttqznktmvagm.supabase.co';
+  const FALLBACK_SUPABASE_ANON_KEY = 'sb_publishable_okHs2lRCLEy5mKU71IBHfg_4Q2nn0RX';
+
+  function setupAuthListener(client) {
+    if (!client) return;
+    client.auth.onAuthStateChange(async (event, session) => {
+      currentAuthUser = session?.user || null;
+      if (session?.user) {
+        const u = session.user;
+        const displayName = u.user_metadata?.full_name || u.user_metadata?.name || u.user_metadata?.username || u.email?.split('@')[0] || 'User';
+        const userData = {
+          id: u.id,
+          name: displayName,
+          email: u.email,
+          initials: displayName.slice(0, 2).toUpperCase(),
+          loggedIn: true,
+          loginAt: Date.now()
+        };
+        localStorage.setItem('flashiora_user', JSON.stringify(userData));
+
+        // Upsert profile record
+        try {
+          await client.from('profiles').upsert({
+            id: u.id,
+            username: displayName,
+            email: u.email || ''
+          });
+        } catch (e) {
+          // Non-critical profile upsert
+        }
+      }
+      if (window.FlashioraAuth && typeof window.FlashioraAuth.updateNavbar === 'function') {
+        window.FlashioraAuth.updateNavbar();
+      }
+    });
+  }
+
+  function createSupabaseInstance(url, key) {
+    if (window.supabase && typeof window.supabase.createClient === 'function') {
+      supabase = window.supabase.createClient(url, key, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true
+        }
+      });
+      setupAuthListener(supabase);
+      isReady = true;
+
+      // Check current session
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        currentAuthUser = session?.user || null;
+      }).catch(() => {});
+
+      return supabase;
+    }
+    return null;
+  }
+
   /**
    * Initialize Supabase Client dynamically from Server Config or Environment
    */
   async function init() {
+    // 1. Immediately create instance using public credentials so UI clicks never fail
+    createSupabaseInstance(FALLBACK_SUPABASE_URL, FALLBACK_SUPABASE_ANON_KEY);
+
     try {
-      // 1. Fetch public credentials from /api/config
+      // 2. Fetch public credentials from /api/config if online
       const res = await fetch('/api/config');
-      if (!res.ok) throw new Error('Could not fetch Supabase configuration.');
-      const config = await res.json();
+      if (res.ok) {
+        const config = await res.json();
+        const url = config.supabaseUrl;
+        const key = config.supabaseAnonKey;
 
-      const url = config.supabaseUrl;
-      const key = config.supabaseAnonKey;
-
-      if (url && key && !url.includes('your-project-id') && window.supabase && typeof window.supabase.createClient === 'function') {
-        supabase = window.supabase.createClient(url, key, {
-          auth: {
-            persistSession: true,
-            autoRefreshToken: true
+        if (url && key && !url.includes('your-project-id')) {
+          if (url !== FALLBACK_SUPABASE_URL || key !== FALLBACK_SUPABASE_ANON_KEY) {
+            createSupabaseInstance(url, key);
           }
-        });
-
-        // Listen for Auth changes (including OAuth Google login callback)
-        supabase.auth.onAuthStateChange(async (event, session) => {
-          currentAuthUser = session?.user || null;
-          if (session?.user) {
-            const u = session.user;
-            const displayName = u.user_metadata?.full_name || u.user_metadata?.name || u.user_metadata?.username || u.email?.split('@')[0] || 'User';
-            const userData = {
-              id: u.id,
-              name: displayName,
-              email: u.email,
-              initials: displayName.slice(0, 2).toUpperCase(),
-              loggedIn: true,
-              loginAt: Date.now()
-            };
-            localStorage.setItem('flashiora_user', JSON.stringify(userData));
-
-            // Upsert profile record
-            try {
-              await supabase.from('profiles').upsert({
-                id: u.id,
-                username: displayName,
-                email: u.email || ''
-              });
-            } catch (e) {
-              // Non-critical profile upsert
-            }
-          }
-          if (window.FlashioraAuth && typeof window.FlashioraAuth.updateNavbar === 'function') {
-            window.FlashioraAuth.updateNavbar();
-          }
-        });
-
-        // Get initial session
-        const { data: { session } } = await supabase.auth.getSession();
-        currentAuthUser = session?.user || null;
-        isReady = true;
-
-        console.log('⚡ Supabase Cloud Database Connected Successfully.');
-      } else {
-        console.warn('⚠️ Supabase credentials not yet configured in server/.env. Database operations will prompt configuration.');
+        }
       }
     } catch (err) {
-      console.warn('⚠️ Supabase initialization error:', err.message);
+      // Fallback instance already active
     } finally {
       // Flush callbacks
       readyCallbacks.forEach(cb => {
@@ -97,6 +115,9 @@
   }
 
   function getClient() {
+    if (!supabase) {
+      createSupabaseInstance(FALLBACK_SUPABASE_URL, FALLBACK_SUPABASE_ANON_KEY);
+    }
     return supabase;
   }
 
@@ -105,7 +126,10 @@
    */
   function assertClient() {
     if (!supabase) {
-      throw new Error('Supabase Cloud Database is not connected. Please check your SUPABASE_URL and SUPABASE_ANON_KEY in server/.env.');
+      createSupabaseInstance(FALLBACK_SUPABASE_URL, FALLBACK_SUPABASE_ANON_KEY);
+    }
+    if (!supabase) {
+      throw new Error('Supabase library could not be loaded from CDN. Please check your internet connection.');
     }
     return supabase;
   }
