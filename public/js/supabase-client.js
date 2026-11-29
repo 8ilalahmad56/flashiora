@@ -23,10 +23,11 @@
     if (!client) return;
     client.auth.onAuthStateChange(async (event, session) => {
       currentAuthUser = session?.user || null;
+      let userData = null;
       if (session?.user) {
         const u = session.user;
-        const displayName = u.user_metadata?.full_name || u.user_metadata?.name || u.user_metadata?.username || u.email?.split('@')[0] || 'User';
-        const userData = {
+        const displayName = u.user_metadata?.full_name || u.user_metadata?.name || u.user_metadata?.given_name || u.user_metadata?.username || u.email?.split('@')[0] || 'User';
+        userData = {
           id: u.id,
           name: displayName,
           email: u.email,
@@ -46,10 +47,13 @@
         } catch (e) {
           // Non-critical profile upsert
         }
+      } else if (event === 'SIGNED_OUT') {
+        localStorage.removeItem('flashiora_user');
       }
       if (window.FlashioraAuth && typeof window.FlashioraAuth.updateNavbar === 'function') {
         window.FlashioraAuth.updateNavbar();
       }
+      window.dispatchEvent(new CustomEvent('flashiora:user-changed', { detail: userData }));
     });
   }
 

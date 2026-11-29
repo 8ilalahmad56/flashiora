@@ -722,7 +722,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/battle/create' && req.method === 'POST') {
     try {
       const body = await parseJsonBody(req);
-      const { hostName = 'Alex', subject = 'biology' } = body;
+      const { hostName = 'Host', subject = 'biology' } = body;
 
       const roomCode = generateRoomCode();
       const questions = (BATTLE_QUESTION_BANKS[subject] || BATTLE_QUESTION_BANKS.biology).map(q => ({ ...q }));
@@ -733,7 +733,7 @@ const server = http.createServer(async (req, res) => {
         status: 'waiting', // 'waiting' | 'in_progress' | 'finished'
         createdAt: Date.now(),
         host: {
-          name: hostName.trim() || 'Alex',
+          name: hostName.trim() || 'Host',
           score: 0,
           answers: [],
           ready: true,

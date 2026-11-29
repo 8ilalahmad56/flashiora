@@ -1,17 +1,35 @@
 /* ===================================================================
-   STREAK.JS — Consistency & Activity Heatmap Tracker
+   STREAK.JS — Real-Time, User-Specific Consistency & Activity Tracker
    Tracks consecutive active days and renders dynamic calendar boxes:
    - Green (#92c65a / #4f7732) for active days
    - White / light surface for inactive days
    - Supports Tomorrow / Upcoming, Week, and Month filters
-   - Full LocalStorage persistence + real-time check-in
+   - Scoped per user ID + real-time Supabase SM-2 schedule sync
    =================================================================== */
 
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'flashiora_activity_log';
-  const STREAK_KEY = 'flashiora_streak_stats';
+  function getUserId() {
+    try {
+      const user = (window.FlashioraAuth && typeof window.FlashioraAuth.getUser === 'function')
+        ? window.FlashioraAuth.getUser()
+        : JSON.parse(localStorage.getItem('flashiora_user') || 'null');
+      if (user && user.id) return user.id;
+      if (user && user.email) return user.email.replace(/[^a-zA-Z0-9]/g, '_');
+    } catch (e) {
+      // ignore
+    }
+    return 'guest';
+  }
+
+  function getStorageKey() {
+    return `flashiora_activity_log_${getUserId()}`;
+  }
+
+  function getStatsKey() {
+    return `flashiora_streak_stats_${getUserId()}`;
+  }
 
   // Helper: Format Date to YYYY-MM-DD
   function formatDateKey(d) {
@@ -21,39 +39,36 @@
     return `${year}-${month}-${day}`;
   }
 
-  // Load or initialize activity records
+  // Load user-specific activity records (no fake demo seed)
   function getActivityLog() {
+    const key = getStorageKey();
+    let log = {};
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        log = JSON.parse(raw) || {};
+      }
     } catch (e) {
       console.warn('Failed to parse activity log, resetting', e);
+      log = {};
     }
 
-    // Default seeded historical demo activity (simulating past 30 days of genuine usage)
-    const seed = {};
-    const today = new Date();
-
-    // Active for most of the past 14 days to give a realistic 12-day streak
-    for (let i = 28; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
-      const key = formatDateKey(d);
-
-      // Deterministic activity pattern: active today, yesterday, and most weekdays
-      if (i === 0 || i === 1 || i === 2 || i === 3 || i === 4 || i === 5 || (i % 7 !== 0 && i < 20)) {
-        seed[key] = {
-          count: Math.floor(Math.random() * 18) + 6, // 6-24 cards/questions
-          minutes: Math.floor(Math.random() * 35) + 15
-        };
+    // For signed-in users, record today's active check-in automatically
+    const userId = getUserId();
+    if (userId !== 'guest') {
+      const todayKey = formatDateKey(new Date());
+      if (!log[todayKey]) {
+        log[todayKey] = { count: 1, minutes: 5, action: 'login_checkin' };
+        localStorage.setItem(key, JSON.stringify(log));
       }
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-    return seed;
+
+    return log;
   }
 
   // Record an active study event today
   function logTodayActivity(actionType = 'study_session') {
+    const key = getStorageKey();
     const log = getActivityLog();
     const todayKey = formatDateKey(new Date());
 
@@ -62,23 +77,25 @@
     }
     log[todayKey].count += 1;
     log[todayKey].minutes += 5;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(log));
+    log[todayKey].lastAction = actionType;
+    localStorage.setItem(key, JSON.stringify(log));
 
     updateStreakStats();
     renderStreakComponent();
   }
 
-  // Calculate current streak, best streak, and total active days
+  // Calculate real current streak, best streak, and total active days
   function calculateStreak() {
     const log = getActivityLog();
     const today = new Date();
+    today.setHours(0, 0, 0, 0);
     const todayKey = formatDateKey(today);
 
     let currentStreak = 0;
-    let checkDate = new Date(today);
+    const checkDate = new Date(today);
 
-    // If today has activity, start from today; otherwise start from yesterday to keep streak alive
-    if (!log[todayKey]) {
+    // If today has activity, count backwards from today; otherwise check yesterday to keep streak alive
+    if (!log[todayKey] || log[todayKey].count <= 0) {
       checkDate.setDate(checkDate.getDate() - 1);
     }
 
@@ -92,12 +109,21 @@
       }
     }
 
-    // Calculate all-time active days
-    const totalActiveDays = Object.keys(log).filter(k => log[k].count > 0).length;
+    // Preserve historical best streak for this user
+    let savedBest = 0;
+    try {
+      const saved = JSON.parse(localStorage.getItem(getStatsKey()) || '{}');
+      savedBest = saved.bestStreak || 0;
+    } catch (e) {
+      savedBest = 0;
+    }
+
+    const totalActiveDays = Object.keys(log).filter(k => log[k] && log[k].count > 0).length;
+    const bestStreak = Math.max(currentStreak, savedBest);
 
     return {
-      currentStreak: Math.max(currentStreak, 1), // At least 1 day for logged in learner
-      bestStreak: Math.max(currentStreak, 14),
+      currentStreak,
+      bestStreak,
       isActiveToday: !!(log[todayKey] && log[todayKey].count > 0),
       totalActiveDays
     };
@@ -105,7 +131,7 @@
 
   function updateStreakStats() {
     const stats = calculateStreak();
-    localStorage.setItem(STREAK_KEY, JSON.stringify(stats));
+    localStorage.setItem(getStatsKey(), JSON.stringify(stats));
     return stats;
   }
 
@@ -118,8 +144,7 @@
     const days = [];
 
     if (scope === 'week') {
-      // Current 7 days (Monday through Sunday)
-      const currentDay = today.getDay(); // 0 is Sunday
+      const currentDay = today.getDay();
       const diffToMonday = (currentDay === 0 ? -6 : 1) - currentDay;
       const monday = new Date(today);
       monday.setDate(today.getDate() + diffToMonday);
@@ -146,7 +171,6 @@
         });
       }
     } else if (scope === 'upcoming') {
-      // Today + Next 7 days forecast / planner
       for (let i = 0; i < 7; i++) {
         const d = new Date(today);
         d.setDate(today.getDate() + i);
@@ -164,18 +188,16 @@
           isToday,
           isTomorrow,
           isFuture: i > 0,
-          scheduledGoal: isTomorrow ? 'Review 14 SM-2 Cards' : (i > 1 ? 'Scheduled Review' : 'Active Today')
+          scheduledGoal: isTomorrow ? 'Tomorrow Review' : (i > 1 ? 'Scheduled Review' : 'Active Today')
         });
       }
     } else {
-      // Default: Full Current Month (e.g. November 1 to 30)
       const year = today.getFullYear();
       const month = today.getMonth();
       const firstDay = new Date(year, month, 1);
       const lastDay = new Date(year, month + 1, 0);
 
-      // Leading empty placeholders for day of week alignment
-      const leadingBlanks = (firstDay.getDay() + 6) % 7; // Align to Monday start
+      const leadingBlanks = (firstDay.getDay() + 6) % 7;
       for (let b = 0; b < leadingBlanks; b++) {
         days.push({ isBlank: true });
       }
@@ -205,6 +227,34 @@
     return days;
   }
 
+  // Asynchronously fetch real tomorrow SM-2 due count from Supabase
+  async function syncTomorrowDueStatus() {
+    const el = document.getElementById('streak-tomorrow-status');
+    if (!el) return;
+
+    try {
+      if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
+        const decks = await window.FlashioraSupabase.SM2Engine.getDecks();
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        const tomorrowStr = formatDateKey(tomorrow);
+        let dueTomorrow = 0;
+
+        (decks || []).forEach(d => {
+          (d.flashcards || []).forEach(c => {
+            if (c.next_review_date && c.next_review_date <= tomorrowStr) {
+              dueTomorrow++;
+            }
+          });
+        });
+
+        el.textContent = dueTomorrow > 0 ? `${dueTomorrow} Cards Due` : 'All Clear 👍';
+      }
+    } catch (e) {
+      // Keep default status if offline
+    }
+  }
+
   // Render the Streak & Activity Container into the DOM
   function renderStreakComponent() {
     const container = document.getElementById('streak-tracker-container');
@@ -214,7 +264,6 @@
     const currentScope = container.getAttribute('data-scope') || 'month';
     const dayData = generateActivityDays(currentScope);
 
-    // Calculate active count in this view
     const activeInView = dayData.filter(d => !d.isBlank && d.isActive).length;
     const totalDaysInView = dayData.filter(d => !d.isBlank && !d.isFuture).length || 1;
     const completionPct = Math.round((activeInView / totalDaysInView) * 100);
@@ -234,9 +283,9 @@
                 <span class="count-label">Day Streak!</span>
               </div>
               <p class="streak-sub">
-                ${stats.isActiveToday 
-                  ? '✅ <strong>Active Today!</strong> Streak safely preserved.' 
-                  : '⚠️ <strong>Study today</strong> to maintain your unbroken streak!'}
+                ${stats.isActiveToday
+                  ? '✅ <strong>Active Today!</strong> Streak safely preserved.'
+                  : '⚠️ <strong>Study today</strong> to start or maintain your streak!'}
               </p>
             </div>
           </div>
@@ -274,7 +323,7 @@
           <div class="metric-divider"></div>
           <div class="metric-item">
             <span class="metric-label">Tomorrow Status</span>
-            <strong class="metric-val text-amber">14 Cards Due</strong>
+            <strong id="streak-tomorrow-status" class="metric-val text-amber">All Clear 👍</strong>
           </div>
         </div>
 
@@ -286,10 +335,6 @@
                 return `<div class="day-box blank" aria-hidden="true"></div>`;
               }
 
-              // Color classes:
-              // Active = Green (box-active)
-              // Inactive = White (box-inactive)
-              // Future / Tomorrow = Subtle dotted forecast (box-future)
               let statusClass = 'box-inactive';
               let tooltip = `${d.key}: No activity recorded (Inactive)`;
 
@@ -347,10 +392,24 @@
         renderStreakComponent();
       });
     });
+
+    syncTomorrowDueStatus();
   }
 
-  // Initialize on DOM ready
+  // Initialize on DOM ready and re-render whenever auth user changes
   document.addEventListener('DOMContentLoaded', () => {
+    updateStreakStats();
+    renderStreakComponent();
+
+    if (window.FlashioraSupabase && typeof window.FlashioraSupabase.onReady === 'function') {
+      window.FlashioraSupabase.onReady(() => {
+        updateStreakStats();
+        renderStreakComponent();
+      });
+    }
+  });
+
+  window.addEventListener('flashiora:user-changed', () => {
     updateStreakStats();
     renderStreakComponent();
   });

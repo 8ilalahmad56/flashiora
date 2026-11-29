@@ -12,7 +12,7 @@
   const state = {
     role: null,           // 'host' | 'guest'
     roomCode: null,
-    playerName: 'Alex',
+    playerName: (window.FlashioraAuth && window.FlashioraAuth.getUser()?.name) || 'Player',
     opponentName: 'Friend',
     room: null,
     currentRound: 0,
@@ -51,6 +51,16 @@
     el.hostNameInput = document.getElementById('host-name-input');
     el.guestNameInput = document.getElementById('guest-name-input');
     el.battleSubjectSelect = document.getElementById('battle-subject-select');
+
+    const authUser = (window.FlashioraAuth && typeof window.FlashioraAuth.getUser === 'function')
+      ? window.FlashioraAuth.getUser()
+      : null;
+    if (authUser?.name) {
+      state.playerName = authUser.name;
+      if (el.hostNameInput && !el.hostNameInput.value) {
+        el.hostNameInput.value = authUser.name;
+      }
+    }
 
     // Arena Elements
     el.hostScoreDisplay = document.getElementById('host-score-display');
@@ -250,7 +260,9 @@
    * Host creates a new battle room
    */
   async function createBattleRoom() {
-    const hostName = el.hostNameInput ? el.hostNameInput.value.trim() || 'Alex' : 'Alex';
+    const authUser = (window.FlashioraAuth && typeof window.FlashioraAuth.getUser === 'function') ? window.FlashioraAuth.getUser() : null;
+    const defaultHost = authUser?.name || 'Host';
+    const hostName = el.hostNameInput ? el.hostNameInput.value.trim() || defaultHost : defaultHost;
     const subject = el.battleSubjectSelect ? el.battleSubjectSelect.value : 'biology';
 
     state.role = 'host';
@@ -340,7 +352,7 @@
 
       state.room = data.room;
       state.questions = data.room.questions;
-      state.opponentName = data.room.host.name || 'Alex';
+      state.opponentName = data.room.host.name || 'Host';
 
       // Connect Realtime Channel
       connectRealtimeChannel(state.roomCode);
@@ -403,7 +415,7 @@
     el.podiumStage.style.display = 'none';
 
     // Set Avatar Badges & Names
-    const hostName = state.role === 'host' ? state.playerName : (state.room?.host?.name || 'Alex');
+    const hostName = state.role === 'host' ? state.playerName : (state.room?.host?.name || 'Host');
     const guestName = state.role === 'guest' ? state.playerName : (state.opponentName || 'Jordan');
 
     if (el.hostNameBadge) el.hostNameBadge.textContent = `${hostName} ${state.role === 'host' ? '(You)' : ''}`;
@@ -689,7 +701,7 @@
       }
     }
 
-    const hostName = state.room?.host?.name || 'Alex';
+    const hostName = state.room?.host?.name || 'Host';
     const guestName = state.opponentName || 'Jordan';
 
     if (el.podiumSubtitle) {

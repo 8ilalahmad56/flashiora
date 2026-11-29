@@ -33,6 +33,7 @@
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(userObj));
       }
       this.updateNavbar();
+      window.dispatchEvent(new CustomEvent('flashiora:user-changed', { detail: userObj || null }));
     },
 
     /**
@@ -78,19 +79,52 @@
     },
 
     /**
-     * Automatically update the top navbar with real user profile or Sign In button
+     * Automatically update the top navbar and all page greetings with real user profile
      */
     updateNavbar() {
       const user = this.getUser();
       const userMenus = document.querySelectorAll('.user-profile-menu');
+      const greetingElements = document.querySelectorAll('.user-greeting-name');
+      const heroGreeting = document.getElementById('hero-greeting-heading');
+      const hostNameInput = document.getElementById('host-name-input');
+      const readerGreeting = document.getElementById('reader-user-greeting');
 
+      const displayName = (user && user.name) ? user.name : null;
+
+      // 1. Update all greeting spans on current page
+      if (displayName) {
+        greetingElements.forEach(el => {
+          el.textContent = displayName;
+        });
+
+        if (heroGreeting) {
+          heroGreeting.innerHTML = `Hello, <span class="user-greeting-name" style="color: var(--primary);">${displayName}</span>! Ready to Study? 🚀`;
+        }
+
+        if (hostNameInput && !hostNameInput.value) {
+          hostNameInput.value = displayName;
+        }
+
+        if (readerGreeting) {
+          readerGreeting.textContent = displayName;
+        }
+      } else {
+        greetingElements.forEach(el => {
+          el.textContent = 'Scholar';
+        });
+        if (heroGreeting) {
+          heroGreeting.innerHTML = `Hello, <span class="user-greeting-name" style="color: var(--primary);">Scholar</span>! Ready to Study? 🚀`;
+        }
+      }
+
+      // 2. Update Navbars
       userMenus.forEach(menu => {
-        if (user && user.name) {
-          const initials = user.initials || user.name.slice(0, 2).toUpperCase();
+        if (displayName) {
+          const initials = user.initials || displayName.slice(0, 2).toUpperCase();
           menu.href = '#';
           menu.innerHTML = `
             <div class="user-avatar" style="background: var(--primary); color: #fff;">${initials}</div>
-            <span style="font-weight: 700;">${user.name}</span>
+            <span style="font-weight: 700;">${displayName}</span>
             <button type="button" class="btn-signout-nav" title="Sign Out" style="background: none; border: none; cursor: pointer; font-size: 1rem; margin-left: 0.35rem; color: var(--text-muted);">🚪</button>
           `;
 
@@ -112,9 +146,34 @@
     }
   };
 
-  // Run on page load
+  // Run on page load and resolve Supabase Session
   document.addEventListener('DOMContentLoaded', () => {
     Auth.updateNavbar();
+
+    // Check live Supabase session (resolves Google OAuth token from URL immediately)
+    if (window.FlashioraSupabase && typeof window.FlashioraSupabase.onReady === 'function') {
+      window.FlashioraSupabase.onReady(async (client) => {
+        try {
+          if (!client) return;
+          const { data: { session } } = await client.auth.getSession();
+          if (session?.user) {
+            const u = session.user;
+            const displayName = u.user_metadata?.full_name || u.user_metadata?.name || u.user_metadata?.username || u.email?.split('@')[0] || 'Scholar';
+            Auth.setUser({
+              id: u.id,
+              name: displayName,
+              email: u.email,
+              initials: displayName.slice(0, 2).toUpperCase(),
+              loggedIn: true,
+              loginAt: Date.now()
+            });
+          }
+        } catch (e) {
+          console.warn('Session resolve:', e);
+        }
+        Auth.updateNavbar();
+      });
+    }
   });
 
   window.FlashioraAuth = Auth;

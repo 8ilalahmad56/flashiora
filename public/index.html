@@ -146,8 +146,8 @@
       <div class="nav-actions">
         <button id="theme-toggle-btn" class="theme-toggle-btn" title="Toggle Light/Dark Theme">🌙</button>
         <a href="auth.html" class="user-profile-menu">
-          <div class="user-avatar">AT</div>
-          <span>Alex Turner</span>
+          <div class="user-avatar">👤</div>
+          <span>Sign In</span>
         </a>
       </div>
     </div>
@@ -160,8 +160,8 @@
       <!-- Welcome Hero Section -->
       <section class="hero-banner">
         <div class="hero-text">
-          <h1>Hello, Alex! Ready to Study? 🚀</h1>
-          <p>SuperMemo (SM-2) has scheduled <strong>14 flashcards</strong> for optimal memory retention today.</p>
+          <h1 id="hero-greeting-heading">Hello, <span class="user-greeting-name">Scholar</span>! Ready to Study? 🚀</h1>
+          <p id="hero-due-subtitle">Loading your SuperMemo (SM-2) spaced repetition schedule...</p>
         </div>
 
         <div class="hero-stats-row">
@@ -169,14 +169,14 @@
             <span class="stat-icon">📅</span>
             <div>
               <div class="stat-label">Due Today</div>
-              <div class="stat-value">14 Cards</div>
+              <div id="hero-stat-due-value" class="stat-value">0 Cards</div>
             </div>
           </div>
           <div class="stat-badge-card">
             <span class="stat-icon">🎯</span>
             <div>
               <div class="stat-label">Quiz Mastery</div>
-              <div class="stat-value">84%</div>
+              <div id="hero-stat-mastery-value" class="stat-value">--</div>
             </div>
           </div>
         </div>
@@ -486,7 +486,69 @@
         });
       }
 
+      // 4. Live Dashboard Metrics (Real Cards Due & Real Quiz Mastery)
+      async function updateDashboardMetrics() {
+        const dueSubEl = document.getElementById('hero-due-subtitle');
+        const dueValEl = document.getElementById('hero-stat-due-value');
+        const masteryValEl = document.getElementById('hero-stat-mastery-value');
+
+        try {
+          if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
+            const decks = await window.FlashioraSupabase.SM2Engine.getDecks();
+            let totalDue = 0;
+            let totalCards = 0;
+            const todayStr = new Date().toISOString().split('T')[0];
+
+            (decks || []).forEach(d => {
+              (d.flashcards || []).forEach(c => {
+                totalCards++;
+                if (!c.next_review_date || c.next_review_date <= todayStr) {
+                  totalDue++;
+                }
+              });
+            });
+
+            if (dueValEl) dueValEl.textContent = `${totalDue} Cards`;
+            if (dueSubEl) {
+              if (totalDue > 0) {
+                dueSubEl.innerHTML = `SuperMemo (SM-2) has scheduled <strong>${totalDue} flashcards</strong> for optimal memory retention today.`;
+              } else if (totalCards > 0) {
+                dueSubEl.innerHTML = `All caught up! All <strong>${totalCards} cards</strong> in your collection are scheduled for future reviews.`;
+              } else {
+                dueSubEl.innerHTML = `Upload a lecture slide or notes below to generate your customized AI flashcards and quizzes!`;
+              }
+            }
+
+            // Real Quiz Mastery Score
+            if (window.FlashioraSupabase.ResultCard) {
+              const quizResults = await window.FlashioraSupabase.ResultCard.getResultCards(10);
+              if (quizResults && quizResults.length > 0) {
+                const avg = Math.round(quizResults.reduce((acc, q) => acc + (q.percentage || 0), 0) / quizResults.length);
+                if (masteryValEl) masteryValEl.textContent = `${avg}%`;
+              } else {
+                if (masteryValEl) masteryValEl.textContent = `New Scholar`;
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('Dashboard metrics sync:', e);
+        }
+      }
+
       renderUserDecks();
+      updateDashboardMetrics();
+
+      if (window.FlashioraSupabase && typeof window.FlashioraSupabase.onReady === 'function') {
+        window.FlashioraSupabase.onReady(() => {
+          renderUserDecks();
+          updateDashboardMetrics();
+        });
+      }
+
+      window.addEventListener('flashiora:user-changed', () => {
+        renderUserDecks();
+        updateDashboardMetrics();
+      });
     });
   </script>
 </body>
