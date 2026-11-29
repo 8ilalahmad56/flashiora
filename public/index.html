@@ -78,7 +78,7 @@
     /* Study Modes Grid */
     .modes-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
       gap: 1.5rem;
       margin-bottom: 3rem;
     }
@@ -116,8 +116,32 @@
 
     .deck-list {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
       gap: 1.25rem;
+    }
+
+    @media (max-width: 640px) {
+      .hero-banner {
+        padding: 1.35rem 1.15rem;
+        margin-bottom: 1.5rem;
+      }
+      .hero-text h1 {
+        font-size: 1.55rem;
+      }
+      .hero-stats-row {
+        width: 100%;
+      }
+      .stat-badge-card {
+        flex: 1 1 130px;
+        padding: 0.85rem 1rem;
+      }
+      .upload-zone {
+        padding: 2rem 1.15rem;
+        margin-bottom: 1.75rem;
+      }
+      .mode-card {
+        padding: 1.35rem;
+      }
     }
   </style>
 </head>

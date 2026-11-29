@@ -8,52 +8,12 @@
 (function () {
   'use strict';
 
-  // Available Documents Data
-  const DOCUMENTS = {
-    'lecture3_cells': {
-      title: 'Lecture3_Cellular_Respiration.pdf',
-      subject: 'Biology 101',
-      text: `Cellular respiration is the process by which biological macromolecules (primarily glucose) are catabolized in the presence of oxygen to synthesize adenosine triphosphate (ATP), releasing carbon dioxide and water as metabolic byproducts.
-
-The overall balanced chemical equation is:
-C6H12O6 + 6O2 -> 6CO2 + 6H2O + ~30-32 ATP
-
-Cellular respiration consists of three interconnected biochemical stages:
-1. Glycolysis: Occurs in the cytoplasm/cytosol. Glucose (a 6-carbon hexose) is cleaved into two 3-carbon pyruvate molecules. Yields a net of 2 ATP and 2 NADH without requiring oxygen.
-2. The Citric Acid Cycle (Krebs Cycle): Occurs in the mitochondrial matrix. Pyruvate is converted to Acetyl-CoA, which enters the cyclic pathway producing NADH, FADH2, and 2 ATP per glucose.
-3. Oxidative Phosphorylation (Electron Transport Chain): Located across the inner mitochondrial cristae. Electrons from NADH and FADH2 are transferred through complex I-IV, pumping protons into the intermembrane space. The resulting proton-motive force powers ATP synthase to synthesize 26-28 ATP molecules.
-
-When oxygen is depleted, electron transport ceases, causing eukaryotic cells to shift to lactic acid fermentation or anaerobic glycolysis to regenerate NAD+.`
-    },
-    'cs_algorithms': {
-      title: 'CS201_Data_Structures_Spaced_Repetition.pdf',
-      subject: 'Computer Science',
-      text: `Spaced repetition is an evidence-based learning technique that incorporates increasing intervals of time between subsequent review of previously learned material to exploit the psychological spacing effect.
-
-The SuperMemo-2 (SM-2) algorithm calculates review intervals based on three primary variables:
-1. Easiness Factor (EF): Models the inherent difficulty of a card. Initial baseline is 2.50 with a strict lower bound of 1.30.
-2. Repetitions (n): The consecutive number of successful reviews where quality score q >= 3.
-3. Interval (I in days): The scheduled spacing until the next recall session.
-
-Quality score q ranges from 0 to 5:
-- 5: Perfect recall response without hesitation.
-- 4: Correct response after brief hesitation.
-- 3: Correct response recalled with serious difficulty.
-- 1-2: Incorrect recall (card interval resets to 1 day).
-
-Mathematical formulation:
-EF' = EF + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
-If q < 3: n = 0, I = 1 day.
-If q >= 3:
-- If n = 0: I = 1 day
-- If n = 1: I = 6 days
-- If n >= 2: I = round(I_prev * EF')`
-    }
-  };
+  // Dynamically populated from user's uploaded documents in Supabase
+  let DOCUMENTS = {};
 
   // State
   const state = {
-    selectedDocKey: 'lecture3_cells',
+    selectedDocKey: null,
     selectedLanguage: 'en',
     selectedStyle: 'eli5',
     isExplaining: false,
@@ -89,14 +49,68 @@ If q >= 3:
     el.quickChips = document.querySelectorAll('.chip-btn');
   }
 
+  async function loadUploadedDocuments() {
+    DOCUMENTS = {};
+    try {
+      if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
+        const decks = await window.FlashioraSupabase.SM2Engine.getDecks();
+        (decks || []).forEach(d => {
+          const contentText = (d.raw_text && d.raw_text.trim())
+            ? d.raw_text
+            : `${d.title}\n${d.description || ''}`;
+          DOCUMENTS[d.id] = {
+            title: d.source_file_name || d.title,
+            subject: d.subject || 'Uploaded Notes',
+            text: contentText
+          };
+        });
+      }
+    } catch (err) {
+      console.warn('Could not load uploaded documents for Reader:', err);
+    }
+
+    const keys = Object.keys(DOCUMENTS);
+    if (el.docSelect) {
+      if (keys.length === 0) {
+        el.docSelect.innerHTML = '<option value="">No uploaded documents — Upload PDF on Dashboard</option>';
+        state.selectedDocKey = null;
+      } else {
+        el.docSelect.innerHTML = keys.map(k =>
+          `<option value="${k}">${DOCUMENTS[k].title}</option>`
+        ).join('');
+        if (!state.selectedDocKey || !DOCUMENTS[state.selectedDocKey]) {
+          state.selectedDocKey = keys[0];
+        }
+        el.docSelect.value = state.selectedDocKey;
+      }
+    }
+  }
+
   /**
    * Fetch and render multi-language explanation from backend API
    */
   async function updateExplanation() {
     if (state.isExplaining) return;
-    state.isExplaining = true;
 
-    const doc = DOCUMENTS[state.selectedDocKey] || DOCUMENTS['lecture3_cells'];
+    const doc = state.selectedDocKey ? DOCUMENTS[state.selectedDocKey] : null;
+    if (!doc) {
+      if (el.docTitleBadge) el.docTitleBadge.textContent = 'No Document Uploaded';
+      if (el.contentArea) {
+        el.contentArea.innerHTML = `
+          <div style="text-align: center; padding: 3rem 1.5rem;">
+            <span style="font-size: 3rem; display: block; margin-bottom: 0.75rem;">📄</span>
+            <h3 style="margin-bottom: 0.5rem;">No Uploaded Documents Yet</h3>
+            <p style="color: var(--text-muted); max-width: 460px; margin: 0 auto 1.5rem;">
+              Upload a PDF or study notes on the Dashboard first, and you can read AI explanations in English or Roman Urdu here.
+            </p>
+            <a href="index.html" class="btn btn-primary">Upload Notes on Dashboard →</a>
+          </div>
+        `;
+      }
+      return;
+    }
+
+    state.isExplaining = true;
     const lang = el.langSelect ? el.langSelect.value : state.selectedLanguage;
     const style = el.styleSelect ? el.styleSelect.value : state.selectedStyle;
 
@@ -316,7 +330,16 @@ If q >= 3:
     el.chatMessages.appendChild(typingBubble);
     el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
 
-    const doc = DOCUMENTS[state.selectedDocKey] || DOCUMENTS['lecture3_cells'];
+    const doc = state.selectedDocKey ? DOCUMENTS[state.selectedDocKey] : null;
+    if (!doc) {
+      typingBubble.remove();
+      const emptyBubble = document.createElement('div');
+      emptyBubble.className = 'chat-bubble ai';
+      emptyBubble.textContent = 'Please upload a PDF or notes on the Dashboard first so I can answer questions about your document!';
+      el.chatMessages.appendChild(emptyBubble);
+      state.isAsking = false;
+      return;
+    }
     let aiAnswer = '';
 
     try {
@@ -627,9 +650,22 @@ If q >= 3:
   }
 
   // Initialize
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     initElements();
     bindEvents();
+    await loadUploadedDocuments();
+    updateExplanation();
+
+    if (window.FlashioraSupabase && typeof window.FlashioraSupabase.onReady === 'function') {
+      window.FlashioraSupabase.onReady(async () => {
+        await loadUploadedDocuments();
+        updateExplanation();
+      });
+    }
+  });
+
+  window.addEventListener('flashiora:user-changed', async () => {
+    await loadUploadedDocuments();
     updateExplanation();
   });
 

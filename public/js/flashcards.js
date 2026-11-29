@@ -12,161 +12,13 @@
   const DECKS_STORAGE_KEY = 'flashiora_flashcard_decks';
   const ACTIVE_DECK_KEY = 'flashiora_active_deck_id';
 
-  // Default seed decks if localStorage is empty
-  const SEED_DECKS = [
-    {
-      id: 'bio-101',
-      title: 'Biology 101: Cellular Respiration & Genetics',
-      subject: 'Biology',
-      badgeClass: 'mint-tag',
-      description: 'Cellular respiration, ATP generation, Krebs cycle, and DNA replication.',
-      cards: [
-        {
-          id: 'bio-c1',
-          question: 'What is the primary role of the mitochondria in eukaryotic cells, and what molecule does it produce?',
-          expectedAnswer: 'The mitochondria is the powerhouse of the cell. It generates Adenosine Triphosphate (ATP) through cellular respiration via the Krebs cycle and oxidative phosphorylation.',
-          hint: 'Think about cellular respiration and the main energy currency of living cells.',
-          easinessFactor: 2.5,
-          repetitions: 1,
-          intervalDays: 1,
-          nextReviewDate: SM2Engine.getTodayString(), // Due today!
-          lastReviewedDate: null,
-          history: []
-        },
-        {
-          id: 'bio-c2',
-          question: 'Explain the overall chemical equation and primary purpose of Photosynthesis.',
-          expectedAnswer: 'Photosynthesis converts light energy, carbon dioxide (6CO2), and water (6H2O) into glucose (C6H12O6) and oxygen (6O2) inside chloroplasts.',
-          hint: 'Light-dependent reactions in thylakoids and the Calvin cycle in stroma.',
-          easinessFactor: 2.5,
-          repetitions: 0,
-          intervalDays: 0,
-          nextReviewDate: SM2Engine.getTodayString(), // Due today!
-          lastReviewedDate: null,
-          history: []
-        },
-        {
-          id: 'bio-c3',
-          question: 'What is the function of the phospholipid bilayer in cell membranes, and what are its two components?',
-          expectedAnswer: 'It forms a selectively permeable barrier comprising hydrophilic (water-attracting) phosphate heads facing outward and hydrophobic (water-repelling) fatty acid tails facing inward.',
-          hint: 'Hydrophilic phosphate head vs. hydrophobic lipid tails.',
-          easinessFactor: 2.6,
-          repetitions: 2,
-          intervalDays: 6,
-          nextReviewDate: SM2Engine.getTodayString(), // Due today!
-          lastReviewedDate: null,
-          history: []
-        },
-        {
-          id: 'bio-c4',
-          question: 'How do enzymes accelerate biochemical reactions without being consumed?',
-          expectedAnswer: 'Enzymes are biological catalysts that lower the activation energy required for a reaction to proceed, binding substrates at their specific active sites.',
-          hint: 'Think about activation energy barrier and induced-fit model.',
-          easinessFactor: 2.5,
-          repetitions: 3,
-          intervalDays: 14,
-          nextReviewDate: '2026-12-05', // Future scheduled review
-          lastReviewedDate: '2026-11-21',
-          history: []
-        },
-        {
-          id: 'bio-c5',
-          question: 'What are the four nitrogenous bases found in DNA and how do they specifically pair?',
-          expectedAnswer: 'Adenine (A), Thymine (T), Cytosine (C), and Guanine (G). Adenine pairs with Thymine (A-T via 2 hydrogen bonds), and Cytosine pairs with Guanine (C-G via 3 hydrogen bonds).',
-          hint: 'Chargaff\'s base-pairing rules (Purines pair with Pyrimidines).',
-          easinessFactor: 2.4,
-          repetitions: 1,
-          intervalDays: 1,
-          nextReviewDate: SM2Engine.getTodayString(), // Due today!
-          lastReviewedDate: null,
-          history: []
-        }
-      ]
-    },
-    {
-      id: 'cs-ai-201',
-      title: 'Computer Science: Data Structures & AI Foundations',
-      subject: 'Computer Science',
-      badgeClass: 'lilac-tag',
-      description: 'Big-O notation, tree traversals, search heuristics, and spaced repetition math.',
-      cards: [
-        {
-          id: 'cs-c1',
-          question: 'In the SuperMemo (SM-2) algorithm, what does the Easiness Factor (EF) represent and what is its minimum bound?',
-          expectedAnswer: 'Easiness Factor models how easily a card is remembered (baseline 2.50). It multiplies previous review intervals upon consecutive recall, with a strict lower bound of 1.30.',
-          hint: 'Prevents card intervals from growing too rapidly or decaying below 1.3.',
-          easinessFactor: 2.5,
-          repetitions: 0,
-          intervalDays: 0,
-          nextReviewDate: SM2Engine.getTodayString(),
-          lastReviewedDate: null,
-          history: []
-        },
-        {
-          id: 'cs-c2',
-          question: 'What is the time complexity of searching in a balanced Binary Search Tree (BST) versus an unsorted array?',
-          expectedAnswer: 'A balanced BST provides O(log n) average search time because half of the search space is eliminated at each step, whereas an unsorted array requires O(n) linear search.',
-          hint: 'Think binary halving vs. sequential scanning.',
-          easinessFactor: 2.5,
-          repetitions: 1,
-          intervalDays: 1,
-          nextReviewDate: SM2Engine.getTodayString(),
-          lastReviewedDate: null,
-          history: []
-        },
-        {
-          id: 'cs-c3',
-          question: 'Why does Active Recall produce vastly higher retention than passive rereading or card flipping?',
-          expectedAnswer: 'Active recall forces the brain to retrieve information from memory without clues, strengthening neural synaptic pathways and destroying the illusion of competence.',
-          hint: 'Testing effect (Roediger & Karpicke) and deliberate retrieval practice.',
-          easinessFactor: 2.7,
-          repetitions: 2,
-          intervalDays: 6,
-          nextReviewDate: SM2Engine.getTodayString(),
-          lastReviewedDate: null,
-          history: []
-        }
-      ]
-    },
-    {
-      id: 'hist-101',
-      title: 'World History: Ancient Civilizations & Governance',
-      subject: 'History',
-      badgeClass: 'orange-tag',
-      description: 'Mesopotamia, Roman Republic, Silk Road, and the Code of Hammurabi.',
-      cards: [
-        {
-          id: 'hist-c1',
-          question: 'What was the historical significance of the Code of Hammurabi in ancient Babylon?',
-          expectedAnswer: 'It was one of the earliest and most complete written legal codes, establishing the principle of codified law, presumption of innocence, and proportional justice (lex talionis).',
-          hint: 'Carved on basalt stele in cuneiform; "an eye for an eye".',
-          easinessFactor: 2.5,
-          repetitions: 0,
-          intervalDays: 0,
-          nextReviewDate: SM2Engine.getTodayString(),
-          lastReviewedDate: null,
-          history: []
-        },
-        {
-          id: 'hist-c2',
-          question: 'How did the Silk Road shape economic and cultural exchange between East and West?',
-          expectedAnswer: 'It formed a vast network of trans-Eurasian trade routes transferring silk, spices, porcelain, religions (Buddhism, Islam), scientific knowledge, and technologies across continents.',
-          hint: 'Trade network connecting Chang\'an (China) to the Mediterranean basin.',
-          easinessFactor: 2.5,
-          repetitions: 1,
-          intervalDays: 1,
-          nextReviewDate: SM2Engine.getTodayString(),
-          lastReviewedDate: null,
-          history: []
-        }
-      ]
-    }
-  ];
+  // No hardcoded starter decks — users study from their own uploaded documents
+  const SEED_DECKS = [];
 
   // Application State
   const state = {
     decks: [],
-    activeDeckId: 'bio-101',
+    activeDeckId: null,
     activeFilter: 'due', // 'due' (Due Today only) or 'all' (All cards in deck)
     activeCards: [],
     currentIndex: 0,
@@ -232,9 +84,8 @@
     }
 
     if (!window.FlashioraSupabase || !window.FlashioraSupabase.SM2Engine) {
-      // Waiting for Supabase client
-      state.decks = SEED_DECKS;
-      state.activeDeckId = state.decks[0]?.id || 'bio-101';
+      state.decks = [];
+      state.activeDeckId = null;
       return;
     }
 
@@ -243,12 +94,12 @@
 
       if (!user) {
         if (el.supabaseCloudBadge) {
-          el.supabaseCloudBadge.textContent = '⚠️ Sign in to save SM-2 progress to Cloud';
+          el.supabaseCloudBadge.textContent = '⚠️ Sign in to load your uploaded decks';
           el.supabaseCloudBadge.style.background = 'rgba(239, 68, 68, 0.12)';
           el.supabaseCloudBadge.style.color = '#ef4444';
         }
-        state.decks = SEED_DECKS;
-        state.activeDeckId = state.decks[0]?.id || 'bio-101';
+        state.decks = [];
+        state.activeDeckId = null;
         return;
       }
 
@@ -281,59 +132,17 @@
           el.supabaseCloudBadge.style.color = '#10b981';
         }
       } else {
-        // User has no decks yet in Supabase -> Seed starter decks into Supabase
-        if (el.supabaseCloudBadge) {
-          el.supabaseCloudBadge.textContent = '☁️ Initializing decks in Supabase...';
-        }
-
-        for (const seed of SEED_DECKS) {
-          const createdDeck = await window.FlashioraSupabase.SM2Engine.createDeck({
-            title: seed.title,
-            subject: seed.subject,
-            description: seed.description
-          });
-
-          if (createdDeck && createdDeck.id) {
-            for (const c of seed.cards) {
-              await window.FlashioraSupabase.SM2Engine.createFlashcard({
-                deckId: createdDeck.id,
-                question: c.question,
-                expectedAnswer: c.expectedAnswer,
-                hint: c.hint
-              });
-            }
-          }
-        }
-
-        // Re-fetch created decks from Supabase
-        const refreshedDecks = await window.FlashioraSupabase.SM2Engine.getDecks();
-        state.decks = (refreshedDecks || []).map(d => ({
-          id: d.id,
-          title: d.title,
-          subject: d.subject || 'General',
-          description: d.description || '',
-          cards: (d.flashcards || []).map(c => ({
-            id: c.id,
-            deckId: c.deck_id,
-            question: c.question,
-            expectedAnswer: c.expected_answer,
-            hint: c.hint,
-            easinessFactor: parseFloat(c.easiness_factor) || 2.5,
-            repetitions: parseInt(c.repetitions, 10) || 0,
-            intervalDays: parseInt(c.interval_days, 10) || 0,
-            nextReviewDate: c.next_review_date || SM2Engine.getTodayString(),
-            lastReviewedDate: c.last_reviewed_date
-          }))
-        }));
+        // User has no uploaded decks yet in Supabase
+        state.decks = [];
 
         if (el.supabaseCloudBadge) {
-          el.supabaseCloudBadge.textContent = '☁️ Cloud Synced ✅';
+          el.supabaseCloudBadge.textContent = '☁️ Cloud Synced (No Decks Yet)';
           el.supabaseCloudBadge.style.background = 'rgba(16, 185, 129, 0.15)';
           el.supabaseCloudBadge.style.color = '#10b981';
         }
       }
 
-      state.activeDeckId = state.decks[0]?.id || 'bio-101';
+      state.activeDeckId = state.decks[0]?.id || null;
     } catch (e) {
       console.warn('Failed to load decks from Supabase:', e);
       if (el.supabaseCloudBadge) {
@@ -341,8 +150,8 @@
         el.supabaseCloudBadge.style.background = 'rgba(239, 68, 68, 0.12)';
         el.supabaseCloudBadge.style.color = '#ef4444';
       }
-      state.decks = SEED_DECKS;
-      state.activeDeckId = state.decks[0]?.id || 'bio-101';
+      state.decks = [];
+      state.activeDeckId = null;
     }
   }
 
@@ -374,7 +183,15 @@
   // Update statistics bar (Due Today, Total, Mastery Rate)
   function updateStatsDisplay() {
     const deck = getActiveDeck();
-    if (!deck) return;
+    if (!deck) {
+      if (el.statDueCount) el.statDueCount.textContent = '0';
+      if (el.statTotalCount) el.statTotalCount.textContent = '0';
+      if (el.statMasteryPct) el.statMasteryPct.textContent = '0%';
+      if (el.tabDueToday) el.tabDueToday.innerHTML = 'Due Today <span class="tab-badge">0</span>';
+      if (el.tabAllCards) el.tabAllCards.innerHTML = 'All Cards <span class="tab-badge">0</span>';
+      if (el.deckTitle) el.deckTitle.textContent = 'No Uploaded Decks Yet';
+      return;
+    }
 
     const total = deck.cards.length;
     const dueCount = SM2Engine.filterDueCards(deck.cards).length;
@@ -705,6 +522,46 @@
       el.deckCompletionCard.style.display = 'block';
 
       const deck = getActiveDeck();
+      if (!deck) {
+        el.deckCompletionCard.innerHTML = `
+          <div class="completion-box">
+            <div class="completion-flame">📁</div>
+            <h2>No Uploaded Decks Yet</h2>
+            <p class="completion-subtitle">
+              Upload your lecture PDF or study notes on the Dashboard first, and your decks will appear here automatically.
+            </p>
+            <div class="completion-actions">
+              <a href="index.html" class="btn btn-primary">
+                <span>Upload Notes on Dashboard</span>
+                <span>→</span>
+              </a>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      if ((deck.cards || []).length === 0) {
+        el.deckCompletionCard.innerHTML = `
+          <div class="completion-box">
+            <div class="completion-flame">🎴</div>
+            <h2>No Flashcards in "${deck.title}" Yet</h2>
+            <p class="completion-subtitle">
+              This uploaded document doesn't have flashcards yet. Add a card below or take an AI Quiz to generate cards from wrong answers!
+            </p>
+            <div class="completion-actions">
+              <button type="button" class="btn btn-primary" onclick="document.getElementById('btn-open-add-card')?.click()">
+                <span>+ Add Flashcard</span>
+              </button>
+              <a href="quiz.html" class="btn btn-outline">
+                <span>Take AI Quiz →</span>
+              </a>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       const count = state.sessionStats.reviewedCount;
       const accuracy = count > 0 
         ? Math.round(((state.sessionStats.correctCount + state.sessionStats.partialCount * 0.5) / count) * 100) 
@@ -909,6 +766,10 @@
    */
   function populateDeckDropdown() {
     if (!el.deckSelect) return;
+    if (state.decks.length === 0) {
+      el.deckSelect.innerHTML = '<option value="">No uploaded decks — Upload PDF on Dashboard</option>';
+      return;
+    }
     el.deckSelect.innerHTML = state.decks.map(d => {
       const due = SM2Engine.filterDueCards(d.cards).length;
       return `<option value="${d.id}" ${d.id === state.activeDeckId ? 'selected' : ''}>
@@ -917,14 +778,28 @@
     }).join('');
   }
 
-  // Initialize
-  document.addEventListener('DOMContentLoaded', async () => {
-    initElements();
+  async function reloadDecksAndRender() {
     await loadDecks();
     populateDeckDropdown();
     refreshActiveCards();
-    bindEvents();
     renderCurrentCard();
+  }
+
+  // Initialize
+  document.addEventListener('DOMContentLoaded', async () => {
+    initElements();
+    bindEvents();
+    await reloadDecksAndRender();
+
+    if (window.FlashioraSupabase && typeof window.FlashioraSupabase.onReady === 'function') {
+      window.FlashioraSupabase.onReady(() => {
+        reloadDecksAndRender();
+      });
+    }
+  });
+
+  window.addEventListener('flashiora:user-changed', () => {
+    reloadDecksAndRender();
   });
 
   // Global Export

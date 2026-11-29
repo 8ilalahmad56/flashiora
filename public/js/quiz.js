@@ -165,17 +165,52 @@
     el.btnConvertToCard = document.getElementById('btn-convert-to-card');
   }
 
+  // Uploaded user documents mapped by deck ID
+  let userUploadedDocs = {};
+
+  async function loadUploadedQuizSources() {
+    userUploadedDocs = {};
+    try {
+      if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
+        const decks = await window.FlashioraSupabase.SM2Engine.getDecks();
+        (decks || []).forEach(d => {
+          userUploadedDocs[d.id] = {
+            title: d.title || d.source_file_name || 'Uploaded Notes',
+            text: (d.raw_text && d.raw_text.trim())
+              ? d.raw_text
+              : `${d.title}. ${d.description || ''}`
+          };
+        });
+      }
+    } catch (err) {
+      console.warn('Could not load uploaded decks for Quiz:', err);
+    }
+
+    if (el.topicSelect) {
+      const ids = Object.keys(userUploadedDocs);
+      if (ids.length === 0) {
+        el.topicSelect.innerHTML = '<option value="">No uploaded documents — Upload PDF on Dashboard</option>';
+        state.selectedTopic = '';
+      } else {
+        el.topicSelect.innerHTML = ids.map(id =>
+          `<option value="${id}">${userUploadedDocs[id].title}</option>`
+        ).join('');
+        state.selectedTopic = ids[0];
+        el.topicSelect.value = ids[0];
+      }
+    }
+  }
+
   /**
-   * Fetch generated questions from backend API or use fallback bank
+   * Fetch generated questions from backend API using the user's uploaded document
    */
   async function fetchQuestions(topicKey, count) {
-    const topicTextMap = {
-      'bio': 'Cell biology, cellular respiration, mitochondria ATP production, photosynthesis, and DNA replication genetics.',
-      'cs': 'Data structures, Big-O notation, binary search trees, and spaced repetition SM-2 retention algorithms.',
-      'notes': 'Study material and lecture notes on human memory, cognitive science, and examination revision techniques.'
-    };
+    const uploadedDoc = userUploadedDocs[topicKey];
+    const textToProcess = uploadedDoc ? uploadedDoc.text : '';
 
-    const textToProcess = topicTextMap[topicKey] || topicTextMap['bio'];
+    if (!textToProcess) {
+      return [];
+    }
 
     try {
       const res = await fetch('/api/quiz/generate', {
@@ -196,18 +231,16 @@
             question: q.question,
             options: q.options,
             correctIndex: q.correct_index !== undefined ? q.correct_index : 0,
-            hint: q.hint || "Review core lecture concepts.",
+            hint: q.hint || "Review core concepts from your uploaded notes.",
             explanation: null // will be fetched on demand via /api/quiz/explain
           }));
         }
       }
     } catch (err) {
-      console.warn('Backend API /api/quiz/generate unavailable, using high-yield question bank.', err);
+      console.warn('Backend API /api/quiz/generate unavailable:', err);
     }
 
-    // High-yield fallback bank
-    const bank = SEED_QUIZ_BANKS[topicKey] || SEED_QUIZ_BANKS['bio'];
-    return bank.slice(0, count);
+    return [];
   }
 
   /**
@@ -215,15 +248,29 @@
    */
   async function startQuiz() {
     if (state.isGenerating) return;
+
+    const count = state.selectedQuantity;
+    const topic = el.topicSelect ? el.topicSelect.value : state.selectedTopic;
+
+    if (!topic || !userUploadedDocs[topic]) {
+      alert('📁 Please upload a PDF or study notes on the Dashboard first to generate an AI Quiz from your material!');
+      window.location.href = 'index.html';
+      return;
+    }
+
     state.isGenerating = true;
 
     el.btnStartQuiz.disabled = true;
     el.btnStartQuiz.innerHTML = '<span>Generating AI MCQs...</span><span class="spinner-inline">⏳</span>';
 
-    const count = state.selectedQuantity;
-    const topic = el.topicSelect ? el.topicSelect.value : state.selectedTopic;
-
     state.activeQuestions = await fetchQuestions(topic, count);
+    if (!state.activeQuestions || state.activeQuestions.length === 0) {
+      state.isGenerating = false;
+      el.btnStartQuiz.disabled = false;
+      el.btnStartQuiz.innerHTML = '<span>Generate &amp; Start Quiz</span><span>🚀</span>';
+      alert('Could not generate quiz questions right now. Please check your connection and try again.');
+      return;
+    }
     state.currentQIndex = 0;
     state.userAnswers = {};
     state.quizStartTime = Date.now();
@@ -858,9 +905,20 @@
   }
 
   // Initialize
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     initElements();
     bindEvents();
+    await loadUploadedQuizSources();
+
+    if (window.FlashioraSupabase && typeof window.FlashioraSupabase.onReady === 'function') {
+      window.FlashioraSupabase.onReady(() => {
+        loadUploadedQuizSources();
+      });
+    }
+  });
+
+  window.addEventListener('flashiora:user-changed', () => {
+    loadUploadedQuizSources();
   });
 
   // Global Export
