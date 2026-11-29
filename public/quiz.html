@@ -58,10 +58,16 @@
 
           <!-- Subject Topic Selection -->
           <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1.5rem; text-align: left;">
-            <label for="quiz-topic-select" style="font-weight: 700; font-size: 0.9rem;">Study Topic / Knowledge Source:</label>
-            <select id="quiz-topic-select" class="form-input" style="padding: 0.65rem 1rem; border-radius: var(--radius-md); font-weight: 600;">
-              <option value="">Loading your uploaded documents...</option>
-            </select>
+            <label for="quiz-topic-select" style="font-weight: 700; font-size: 0.9rem; color: var(--text-primary);">Study Topic / Knowledge Source:</label>
+            <div class="quiz-select-wrapper">
+              <span class="quiz-select-icon" aria-hidden="true">📚</span>
+              <select id="quiz-topic-select" class="quiz-topic-select">
+                <option value="">Loading your uploaded documents...</option>
+              </select>
+              <span class="quiz-select-chevron" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              </span>
+            </div>
           </div>
 
           <!-- Quantity Selector -->
