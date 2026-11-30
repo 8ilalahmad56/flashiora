@@ -425,6 +425,14 @@
       const userId = await getUserId();
       if (!userId) throw new Error('User must be signed in to create decks.');
 
+      // Ensure profile row exists (for users who signed up before trigger setup)
+      const localUser = window.FlashioraAuth?.getUser();
+      await client.from('profiles').upsert({
+        id: userId,
+        username: localUser?.name || 'Scholar',
+        email: localUser?.email || ''
+      }, { onConflict: 'id' });
+
       const { data, error } = await client
         .from('decks')
         .insert([{
