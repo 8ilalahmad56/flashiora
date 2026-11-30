@@ -183,6 +183,18 @@
     // Limit to selectedCardCount
     state.activeCards = pool.slice(0, state.selectedCardCount);
 
+    // Warn if fewer cards available than requested
+    if (pool.length > 0 && pool.length < state.selectedCardCount) {
+      const shortfall = state.selectedCardCount - pool.length;
+      if (window.FlashioraNotify) {
+        window.FlashioraNotify.notify({
+          title: `Only ${pool.length} cards available`,
+          message: `This deck has ${pool.length} cards but you selected ${state.selectedCardCount}. Generate more flashcards from the Dashboard to study ${state.selectedCardCount} cards.`,
+          icon: 'ℹ️'
+        });
+      }
+    }
+
     // Reset index if out of bounds
     if (state.currentIndex >= state.activeCards.length) {
       state.currentIndex = Math.max(0, state.activeCards.length - 1);
@@ -225,9 +237,31 @@
     }
   }
 
+  // Update count buttons: show available count on buttons that exceed deck size
+  function updateCountButtons() {
+    const deck = getActiveDeck();
+    if (!deck || !deck.cards || !el.qCountBtns) return;
+
+    const totalAvailable = state.activeFilter === 'due'
+      ? SM2Engine.filterDueCards(deck.cards).length
+      : deck.cards.length;
+
+    el.qCountBtns.forEach(btn => {
+      const count = parseInt(btn.getAttribute('data-count'), 10);
+      if (count > totalAvailable && totalAvailable > 0) {
+        btn.title = `Only ${totalAvailable} cards available`;
+        btn.style.opacity = '0.5';
+      } else {
+        btn.title = '';
+        btn.style.opacity = '1';
+      }
+    });
+  }
+
   // Render current card or completion state
   function renderCurrentCard() {
     updateStatsDisplay();
+    updateCountButtons();
 
     if (state.activeCards.length === 0) {
       showCompletionView();
