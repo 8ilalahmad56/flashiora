@@ -417,7 +417,9 @@
               });
             }
 
-            await renderUserDecks();
+            // Small delay to ensure the new deck is persisted before fetching
+await new Promise(res => setTimeout(res, 500));
+await renderUserDecks();
             alert(`🎉 Success! "${file.name}" uploaded and synced to Supabase Cloud. You can now practice Active Recall Flashcards or take AI Quizzes on this document.`);
           } else {
             alert(`Upload failed: ${data.error}`);
