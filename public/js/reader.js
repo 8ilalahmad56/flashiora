@@ -201,108 +201,38 @@
   }
 
   /**
-   * Local High-Yield Multilingual Engine (Offline Fallback for English & Roman Urdu)
+   * Local Document-Based Multilingual Engine (Offline Fallback for English & Roman Urdu)
    */
   function generateLocalExplanation(doc, lang, style) {
     const isUrdu = (lang === 'ur');
+    const raw = (doc?.text || '').replace(/\s+/g, ' ').trim();
+    const sentences = raw
+      .split(/(?<=[.!?])\s+/)
+      .map(s => s.trim())
+      .filter(s => s.length >= 25 && /[a-zA-Z]{3,}/.test(s));
 
-    // 1. Biology 101: Cellular Respiration
-    if (doc.title.includes('Respiration') || doc.subject.includes('Biology')) {
-      if (isUrdu) {
-        if (style === 'cheat') {
-          return `
-            <h2>Cellular Respiration — Exam Cheat Sheet (Roman Urdu) 📝</h2>
-            <p>Yeh cheat sheet aapke high-yield biology exams ke liye short notes aur formulas par mabni hai:</p>
-            <ul>
-              <li><strong>Overall Equation:</strong> C6H12O6 + 6O2 ➔ 6CO2 + 6H2O + 30-32 ATP</li>
-              <li><strong>Glycolysis (Cytoplasm):</strong> Glucose tootta hai ➔ 2 Pyruvate + 2 Net ATP + 2 NADH. (Oxygen ki zaroorat nahi hoti).</li>
-              <li><strong>Krebs Cycle (Mitochondrial Matrix):</strong> Pyruvate se Acetyl-CoA banta hai ➔ 2 ATP + NADH + FADH2 produce hote hain.</li>
-              <li><strong>Electron Transport Chain (Inner Mitochondrial Membrane):</strong> Proton gradient banta hai ➔ ATP Synthase 26-28 ATP banata hai. Terminal electron acceptor Oxygen hai!</li>
-              <li><strong>Exam Trap:</strong> Agar oxygen na mile, to ETC ruk jata hai aur cell Lactic Acid Fermentation shuru kar deta hai.</li>
-            </ul>
-          `;
-        }
-
-        if (style === 'summary') {
-          return `
-            <h2>Cellular Respiration — Executive Summary (Roman Urdu) 📑</h2>
-            <p><strong>Khulasa:</strong> Cellular respiration ek biological process hai jisme hamara jism glucose aur oxygen ko burn karke cellular currency <strong>ATP</strong> banata hai.</p>
-            <h3>Ahem Points:</h3>
-            <ul>
-              <li><strong>Mitochondria ka Kirdar:</strong> Isay cell ka powerhouse kaha jata hai kyun ke taqreeban 90% ATP yahin banti hai.</li>
-              <li><strong>Teen Stages:</strong> Glycolysis (Cytoplasm), Krebs Cycle (Matrix), aur ETC (Inner membrane).</li>
-              <li><strong>Total Output:</strong> Ek single glucose molecule se taqreeban 30 se 32 ATP molecules bante hain.</li>
-            </ul>
-          `;
-        }
-
-        // Default Roman Urdu (ELI5 / Detailed)
-        return `
-          <h2>Cellular Respiration ka Mukammal Aur Aasan Khulasa (Roman Urdu) ⚡</h2>
-          <p>Tasavvur karein ke aapka jism ek bohot bara industrial sheher hai, aur har cell (khaliya) is sheher mein chalne wali ek autonomous factory hai. Factory ki machines ko 24 ghante chalane ke liye jis bijli ya current ki zaroorat hoti hai, biology mein usay <strong>ATP (Adenosine Triphosphate)</strong> kehte hain.</p>
-          
-          <h3>1. Powerhouse yani Mitochondria</h3>
-          <p>Cell ke andar ek khaas power generator hota hai jise <strong>Mitochondria</strong> kehte hain. Yeh hamare khaye hue khane (glucose) aur saans ke zariye aane wali oxygen ko mila kar massive quantity mein ATP energy synthesize karta hai.</p>
-          
-          <h3>2. Energy Banane Ke 3 Bunyadi Marahil (Stages):</h3>
-          <ul>
-            <li><strong>Glycolysis:</strong> Glucose ka molecule cytoplasm mein break hota hai aur baghair oxygen ke 2 ATP banata hai.</li>
-            <li><strong>Krebs Cycle (Citric Acid Cycle):</strong> Mitochondria ke matrix mein fuel burn hota hai aur high-energy electrons (NADH & FADH2) hasil hotay hain.</li>
-            <li><strong>Electron Transport Chain (ETC):</strong> Yeh sab se bara turbine generator hai jo cell ki taqreeban 90% ATP (26-28 ATP) produce karta hai.</li>
-          </ul>
-
-          <h3>3. Exam ke Liye Golden Rule:</h3>
-          <p>Terminal electron acceptor hamesha Oxygen hota hai. Agar oxygen na ho to yeh turbine ruk jata hai aur cell majboor ho kar inefficient anaerobic glycolysis par chala jata hai.</p>
-        `;
-      }
-
-      // Default English
-      return `
-        <h2>Cellular Respiration & Bioenergetics Breakdown ⚡</h2>
-        <p>Imagine your body is a thriving metropolis, and every single cell is an automated industrial factory. The universal electrical energy that powers all internal cellular machinery is <strong>ATP (Adenosine Triphosphate)</strong>.</p>
-        
-        <h3>1. The Powerhouse: Mitochondria</h3>
-        <p>Inside eukaryotic cells sits a dedicated energy organelle known as the <strong>Mitochondria</strong>. It combusts metabolic fuels (glucose/fatty acids) alongside molecular oxygen to generate massive batches of ATP.</p>
-        
-        <h3>2. The Three Sequential Energy Phases:</h3>
-        <ul>
-          <li><strong>Glycolysis:</strong> Anaerobic cleaving of glucose in the cytosol into two pyruvate units (net 2 ATP).</li>
-          <li><strong>Krebs Cycle:</strong> Oxidation of acetyl-CoA in the mitochondrial matrix to generate NADH & FADH2 electron carriers.</li>
-          <li><strong>Electron Transport Chain (Oxidative Phosphorylation):</strong> Inner-membrane ATP synthase utilizing the proton gradient to yield up to 30-32 ATP!</li>
-        </ul>
-
-        <h3>3. High-Yield Exam Takeaway:</h3>
-        <p>Oxygen acts as the terminal electron acceptor. Without it, oxidative phosphorylation halts, forcing cells into inefficient fermentation.</p>
-      `;
+    if (sentences.length === 0) {
+      return isUrdu
+        ? `<h2>${doc?.title || 'Document'} — Text Extract Nahi Hua 📄</h2><p>Is file mein readable text nahi mila. Meharbani farma kar Dashboard par text-based PDF dobara upload karein.</p>`
+        : `<h2>${doc?.title || 'Document'} — No Readable Text Found 📄</h2><p>No readable text was saved for this file. Please re-upload your PDF on the Dashboard so it can be explained.</p>`;
     }
 
-    // 2. CS201: Spaced Repetition & SM-2
+    const intro = sentences.slice(0, 2).join(' ');
+    const bullets = sentences.slice(2, 8).map(s => `<li>${s}</li>`).join('');
+
     if (isUrdu) {
       return `
-        <h2>Spaced Repetition aur SM-2 Algorithm ka Khulasa (Roman Urdu) 🧠</h2>
-        <p>Spaced repetition ek scientific tareeqa-e-taleem hai jisme revision ke darmiyan waqfa (interval) barhaya jata hai taake insani dimagh cheezon ko lambay arsay tak yaad rakh sakay.</p>
-        
-        <h3>1. SM-2 Algorithm ke 3 Bunyadi Variables:</h3>
-        <ul>
-          <li><strong>Easiness Factor (EF):</strong> Yeh card ki difficulty ko measure karta hai. Iski default value 2.50 hoti hai aur minimum limit 1.30 hai.</li>
-          <li><strong>Repetition Count (n):</strong> Lagatar kamyab reviews ki tadad (jab quality score q >= 3 ho).</li>
-          <li><strong>Interval (I in days):</strong> Agli dafa card kab revise karna hai.</li>
-        </ul>
-
-        <h3>2. Quality Score (q: 0 se 5):</h3>
-        <p>Agar aapka answer sahi ho (q >= 3), to pehli baar interval 1 din aur doosri baar 6 din hota hai, phir previous interval ko EF se multiply kiya jata hai. Agar answer ghalat ho (q < 3), to interval dobara 1 din par reset ho jata hai.</p>
+        <h2>${doc.title} — Khulasa (Roman Urdu) 📖</h2>
+        <p><strong>Bunyadi Overview:</strong> ${intro}</p>
+        ${bullets ? `<h3>Ahem Points (Aapki File Se):</h3><ul>${bullets}</ul>` : ''}
       `;
     }
 
+    const styleTitle = style === 'cheat' ? 'Exam Cheat Sheet' : style === 'summary' ? 'Executive Summary' : style === 'detailed' ? 'Detailed Breakdown' : 'Simple Explanation (ELI5)';
     return `
-      <h2>Spaced Repetition & SM-2 Algorithm Principles 🧠</h2>
-      <p>Spaced repetition optimizes memorization by scheduling reviews right before the psychological forgetting curve causes recall failure.</p>
-      <h3>Core Parameters:</h3>
-      <ul>
-        <li><strong>Easiness Factor (EF):</strong> Baseline 2.50, floor 1.30. Modulates interval growth.</li>
-        <li><strong>Repetition Counter (n):</strong> Consecutive successful reviews (q >= 3).</li>
-        <li><strong>Next Interval (I):</strong> Days until next scheduled recall session.</li>
-      </ul>
+      <h2>${doc.title} — ${styleTitle} 📖</h2>
+      <p><strong>Core Overview:</strong> ${intro}</p>
+      ${bullets ? `<h3>Key Takeaways from Your Document:</h3><ul>${bullets}</ul>` : ''}
     `;
   }
 

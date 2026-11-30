@@ -18,6 +18,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { parsePdfBuffer } from './services/pdfService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -292,8 +293,7 @@ async function callGeminiApi({ prompt, systemInstruction = '', responseSchema = 
     throw new Error('GEMINI_API_KEY is not set in server/.env');
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`;
-  
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
   const payload = {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: {
@@ -306,15 +306,24 @@ async function callGeminiApi({ prompt, systemInstruction = '', responseSchema = 
     payload.systemInstruction = { parts: [{ text: systemInstruction }] };
   }
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
+  let response;
+  let lastErrText = '';
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`;
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (response.ok) break;
+    lastErrText = await response.text();
+    if (response.status !== 404) {
+      throw new Error(`Gemini API Error (${model}): ${lastErrText}`);
+    }
+  }
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gemini API Error: ${errText}`);
+  if (!response || !response.ok) {
+    throw new Error(`Gemini API Error: ${lastErrText}`);
   }
 
   const data = await response.json();
@@ -392,6 +401,211 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Helper: Extract file buffer and filename from multipart/form-data
+  function extractMultipartFile(rawBuffer, contentType) {
+    const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i);
+    if (!boundaryMatch) return { fileBuffer: rawBuffer, fileName: 'Document.pdf' };
+    const boundary = boundaryMatch[1] || boundaryMatch[2];
+    const boundaryBuf = Buffer.from(`--${boundary}`);
+    const firstIdx = rawBuffer.indexOf(boundaryBuf);
+    if (firstIdx === -1) return { fileBuffer: rawBuffer, fileName: 'Document.pdf' };
+
+    const headerStart = rawBuffer.indexOf(Buffer.from('\r\n'), firstIdx) + 2;
+    const headerEnd = rawBuffer.indexOf(Buffer.from('\r\n\r\n'), headerStart);
+    if (headerEnd === -1) return { fileBuffer: rawBuffer, fileName: 'Document.pdf' };
+
+    const headersStr = rawBuffer.slice(headerStart, headerEnd).toString('utf-8');
+    const fnMatch = headersStr.match(/filename="([^"]+)"/i);
+    const fileName = fnMatch ? fnMatch[1] : 'Document.pdf';
+
+    const dataStart = headerEnd + 4;
+    const nextBoundary = rawBuffer.indexOf(Buffer.from(`\r\n--${boundary}`), dataStart);
+    const dataEnd = nextBoundary !== -1 ? nextBoundary : rawBuffer.length;
+
+    return {
+      fileBuffer: rawBuffer.slice(dataStart, dataEnd),
+      fileName
+    };
+  }
+
+  // Helper: Split document text into clean, informative sentences
+  function extractKeySentences(text) {
+    return (text || '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\s+/g, ' ')
+      .split(/(?<=[.!?])\s+/)
+      .map(s => s.trim())
+      .filter(s => s.length >= 30 && s.length <= 420 && /[a-zA-Z]{3,}/.test(s));
+  }
+
+  // Helper: Extract candidate key terms/phrases from document text
+  function extractKeyTerms(text) {
+    const stopWords = new Set([
+      'the', 'and', 'for', 'that', 'with', 'this', 'from', 'are', 'was', 'were',
+      'have', 'has', 'had', 'been', 'will', 'would', 'could', 'should', 'into',
+      'about', 'their', 'there', 'which', 'when', 'where', 'what', 'while', 'they',
+      'them', 'then', 'than', 'also', 'such', 'more', 'most', 'some', 'many',
+      'other', 'only', 'each', 'very', 'just', 'like', 'over', 'after', 'before',
+      'between', 'through', 'during', 'because', 'since', 'using', 'used'
+    ]);
+    const words = (text || '').match(/\b[A-Za-z][A-Za-z0-9\-]{3,}\b/g) || [];
+    const freq = new Map();
+    for (const w of words) {
+      const lower = w.toLowerCase();
+      if (stopWords.has(lower)) continue;
+      freq.set(w, (freq.get(w) || 0) + 1);
+    }
+    return [...freq.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(e => e[0])
+      .slice(0, 40);
+  }
+
+  // Helper: Deterministic document-based MCQ generator (never hardcoded)
+  function buildQuestionsFromText(text, count = 5) {
+    const requested = Math.max(1, Math.min(20, parseInt(count, 10) || 5));
+    const sentences = extractKeySentences(text);
+    const terms = extractKeyTerms(text);
+
+    if (sentences.length === 0) {
+      return [];
+    }
+
+    const questions = [];
+    for (let i = 0; i < requested; i++) {
+      const sentence = sentences[i % sentences.length];
+      // Pick a meaningful term inside this sentence to test
+      const sentenceWords = (sentence.match(/\b[A-Za-z][A-Za-z0-9\-]{4,}\b/g) || [])
+        .filter(w => terms.some(t => t.toLowerCase() === w.toLowerCase()));
+      const targetWord = sentenceWords[0] || (sentence.match(/\b[A-Za-z]{5,}\b/g) || ['concept'])[0];
+
+      const maskedSentence = sentence.replace(new RegExp(`\\b${targetWord}\\b`, 'i'), '________');
+      const distractors = terms
+        .filter(t => t.toLowerCase() !== targetWord.toLowerCase())
+        .slice(i * 3, i * 3 + 3);
+
+      while (distractors.length < 3) {
+        const fallbackPool = ['Process', 'Mechanism', 'Structure', 'Analysis', 'System', 'Factor'];
+        const candidate = fallbackPool[(i + distractors.length) % fallbackPool.length];
+        if (candidate.toLowerCase() !== targetWord.toLowerCase() && !distractors.includes(candidate)) {
+          distractors.push(candidate);
+        }
+      }
+
+      const options = [targetWord, ...distractors.slice(0, 3)];
+      const correctIdx = i % 4;
+      if (correctIdx !== 0) {
+        const tmp = options[0];
+        options[0] = options[correctIdx];
+        options[correctIdx] = tmp;
+      }
+
+      questions.push({
+        question: maskedSentence !== sentence
+          ? `Based on your uploaded document, complete the statement:\n"${maskedSentence}"`
+          : `Which key term from your document best relates to: "${sentence.slice(0, 140)}..."?`,
+        options,
+        correct_index: correctIdx,
+        hint: `Check the section of your notes mentioning "${sentence.slice(0, 60)}..."`
+      });
+    }
+    return questions;
+  }
+
+  // Helper: Deterministic document-based Flashcard generator
+  function buildFlashcardsFromText(text, count = 6) {
+    const requested = Math.max(1, Math.min(20, parseInt(count, 10) || 6));
+    const sentences = extractKeySentences(text);
+    const terms = extractKeyTerms(text);
+    if (sentences.length === 0) return [];
+
+    const cards = [];
+    for (let i = 0; i < Math.min(requested, sentences.length); i++) {
+      const sentence = sentences[i];
+      const sentenceWords = (sentence.match(/\b[A-Za-z][A-Za-z0-9\-]{4,}\b/g) || [])
+        .filter(w => terms.some(t => t.toLowerCase() === w.toLowerCase()));
+      const keyTerm = sentenceWords[0] || (sentence.match(/\b[A-Za-z]{5,}\b/g) || ['Key Concept'])[0];
+
+      cards.push({
+        question: `Explain the role or meaning of "${keyTerm}" as described in your study notes.`,
+        expected_answer: sentence,
+        hint: `Think about: ${keyTerm} (${sentence.split(' ').slice(0, 5).join(' ')}...)`
+      });
+    }
+    return cards;
+  }
+
+  // Helper: Deterministic document-based Explanation generator
+  function buildExplanationFromText(text, language = 'en', style = 'eli5') {
+    const isUrdu = (language === 'ur');
+    const sentences = extractKeySentences(text);
+    const terms = extractKeyTerms(text).slice(0, 8);
+
+    if (sentences.length === 0) {
+      return isUrdu
+        ? `<h2>Document Mein Text Nahi Mila 📄</h2><p>Is file se readable text extract nahi ho saka. Agar yeh scanned image PDF hai to text-based PDF ya notes upload karein.</p>`
+        : `<h2>No Readable Text Found in Document 📄</h2><p>We could not extract readable text from this file. Please upload a text-based PDF or study notes so Flashiora can explain your material.</p>`;
+    }
+
+    const intro = sentences.slice(0, 2).join(' ');
+    const bullets = sentences.slice(2, 8).map(s => `<li>${s}</li>`).join('');
+    const termsHtml = terms.length
+      ? `<p><strong>${isUrdu ? 'Ahem Terms:' : 'Key Terms:'}</strong> ${terms.join(', ')}</p>`
+      : '';
+
+    if (isUrdu) {
+      const styleLabel = style === 'cheat' ? 'Exam Cheat Sheet' : style === 'summary' ? 'Executive Summary' : style === 'detailed' ? 'Detailed Breakdown' : 'Aasan Khulasa (ELI5)';
+      return `
+        <h2>Aapke Document ka ${styleLabel} (Roman Urdu) 📖</h2>
+        <p><strong>Bunyadi Khulasa:</strong> ${intro}</p>
+        ${termsHtml}
+        ${bullets ? `<h3>Ahem Points (From Your Notes):</h3><ul>${bullets}</ul>` : ''}
+        <p><em>Note: Yeh khulasa seedha aapke upload kiye gaye document ke text se tayyar kiya gaya hai.</em></p>
+      `;
+    }
+
+    const styleTitle = style === 'cheat' ? 'Exam Revision Cheat Sheet' : style === 'summary' ? 'Executive Summary' : style === 'detailed' ? 'Detailed Breakdown' : 'Simple Explanation (ELI5)';
+    return `
+      <h2>${styleTitle} — From Your Uploaded Notes 📖</h2>
+      <p><strong>Core Overview:</strong> ${intro}</p>
+      ${termsHtml}
+      ${bullets ? `<h3>Key Takeaways from Your Document:</h3><ul>${bullets}</ul>` : ''}
+    `;
+  }
+
+  // Helper: Deterministic document-based Q&A answerer
+  function buildAnswerFromText(question, documentText, language = 'en') {
+    const isUrdu = (language === 'ur');
+    const sentences = extractKeySentences(documentText);
+    if (sentences.length === 0) {
+      return isUrdu
+        ? 'Is document mein readable text mojood nahi hai. Meharbani farma kar apna PDF dobara upload karein.'
+        : 'No readable text was found in this document. Please re-upload a text-based PDF on the Dashboard.';
+    }
+
+    const qWords = (question || '').toLowerCase().match(/\b[a-z0-9]{3,}\b/g) || [];
+    let bestSentence = sentences[0];
+    let bestScore = -1;
+
+    for (const s of sentences) {
+      const sLower = s.toLowerCase();
+      let score = 0;
+      for (const w of qWords) {
+        if (sLower.includes(w)) score++;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestSentence = s;
+      }
+    }
+
+    const matchedIdx = sentences.indexOf(bestSentence);
+    const context = sentences.slice(matchedIdx, matchedIdx + 2).join(' ');
+    return isUrdu
+      ? `Aapke document ke mutabiq: ${context}`
+      : `Based on your uploaded document: ${context}`;
+  }
+
   // 2. PDF / Text Document Upload & Extraction
   if (pathname === '/api/upload' && req.method === 'POST') {
     try {
@@ -404,11 +618,31 @@ const server = http.createServer(async (req, res) => {
         extractedText = body.text || '';
         metadata = { fileName: body.fileName || 'Study Notes', charCount: extractedText.length, pages: 1 };
       } else {
-        // Raw buffer stream (PDF or binary)
-        const buffer = await parseRawBuffer(req);
-        const parsed = extractTextFromPdfBuffer(buffer);
-        extractedText = parsed.text;
-        metadata = { fileName: req.headers['x-file-name'] || 'Lecture Document.pdf', charCount: parsed.charCount, pages: parsed.pages };
+        const rawBuffer = await parseRawBuffer(req);
+        const { fileBuffer, fileName } = contentType.includes('multipart/form-data')
+          ? extractMultipartFile(rawBuffer, contentType)
+          : { fileBuffer: rawBuffer, fileName: req.headers['x-file-name'] || 'Lecture Document.pdf' };
+
+        const isPdf = fileName.toLowerCase().endsWith('.pdf') || fileBuffer.slice(0, 5).toString('ascii') === '%PDF-';
+        if (isPdf) {
+          try {
+            const parsed = await parsePdfBuffer(fileBuffer);
+            extractedText = parsed.text || '';
+            metadata = {
+              fileName,
+              charCount: parsed.charCount || extractedText.length,
+              pages: parsed.numPages || 1
+            };
+          } catch (pdfErr) {
+            console.warn('pdf-parse fallback to raw extractor:', pdfErr.message);
+            const parsed = extractTextFromPdfBuffer(fileBuffer);
+            extractedText = parsed.text;
+            metadata = { fileName, charCount: parsed.charCount, pages: parsed.pages };
+          }
+        } else {
+          extractedText = fileBuffer.toString('utf-8').trim();
+          metadata = { fileName, charCount: extractedText.length, pages: 1 };
+        }
       }
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -431,50 +665,56 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await parseJsonBody(req);
       const text = body.text || '';
-      const count = body.count || 5;
+      const count = Math.max(1, Math.min(20, parseInt(body.count, 10) || 5));
       const difficulty = body.difficulty || 'medium';
 
       let mcqs;
       try {
         const systemInstruction = `You are an expert exam creator. Given study material, generate exactly ${count} multiple choice questions in JSON.`;
-        const prompt = `Study Material:\n${text.slice(0, 8000)}\n\nGenerate ${count} questions at ${difficulty} difficulty:\n[{"question":"...","options":["A","B","C","D"],"correct_index":0,"hint":"..."}]`;
+        const prompt = `Study Material:\n${text.slice(0, 8000)}\n\nGenerate exactly ${count} questions at ${difficulty} difficulty:\n[{"question":"...","options":["A","B","C","D"],"correct_index":0,"hint":"..."}]`;
         mcqs = await callGeminiApi({ prompt, systemInstruction, responseSchema: true });
-      } catch {
-        // Fallback robust questions
-        mcqs = [
-          {
-            question: "What is the primary role of mitochondria in cellular energy metabolism?",
-            options: [
-              "Synthesizes ATP through oxidative phosphorylation",
-              "Synthesizes nuclear ribosomal RNA",
-              "Packages proteins for Golgi apparatus secretion",
-              "Breaks down intracellular fatty acids via pinocytosis"
-            ],
-            correct_index: 0,
-            hint: "Commonly referred to as the powerhouse of the cell."
-          },
-          {
-            question: "In the SuperMemo (SM-2) algorithm, what baseline value is assigned to the Easiness Factor (EF)?",
-            options: ["2.50", "1.30", "3.00", "1.00"],
-            correct_index: 0,
-            hint: "EF modifies subsequent interval lengths upon each successful repetition."
-          },
-          {
-            question: "Why does active recall typing outperform passive card flipping?",
-            options: [
-              "It eliminates the illusion of competence by requiring deliberate retrieval",
-              "It increases reading speed without cognitive exertion",
-              "It prevents the need for any spaced repetition intervals",
-              "It solely depends on photographic recognition"
-            ],
-            correct_index: 0,
-            hint: "Testing yourself strengthens neural memory pathways."
-          }
-        ];
+        if (!Array.isArray(mcqs) || mcqs.length === 0) {
+          throw new Error('Invalid MCQ array from Gemini');
+        }
+        mcqs = mcqs.slice(0, count);
+      } catch (geminiErr) {
+        console.warn('Quiz Gemini fallback to document-based generator:', geminiErr.message);
+        mcqs = buildQuestionsFromText(text, count);
       }
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: true, count: mcqs.length, questions: mcqs }));
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 3b. Dynamic Flashcards Generation from Uploaded Document
+  if (pathname === '/api/flashcards/generate' && req.method === 'POST') {
+    try {
+      const body = await parseJsonBody(req);
+      const text = body.text || '';
+      const title = body.title || 'Study Notes';
+      const count = Math.max(1, Math.min(20, parseInt(body.count, 10) || 6));
+
+      let cards;
+      try {
+        const systemInstruction = `You are an expert active-recall tutor. Generate exactly ${count} study flashcards in JSON from the provided document.`;
+        const prompt = `Document Title: ${title}\nStudy Material:\n${text.slice(0, 8000)}\n\nReturn exactly ${count} flashcards as JSON:\n[{"question":"...","expected_answer":"...","hint":"..."}]`;
+        cards = await callGeminiApi({ prompt, systemInstruction, responseSchema: true });
+        if (!Array.isArray(cards) || cards.length === 0) {
+          throw new Error('Invalid flashcards array from Gemini');
+        }
+        cards = cards.slice(0, count);
+      } catch (geminiErr) {
+        console.warn('Flashcards Gemini fallback to document-based generator:', geminiErr.message);
+        cards = buildFlashcardsFromText(text, count);
+      }
+
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: true, count: cards.length, flashcards: cards }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, error: err.message }));
@@ -601,44 +841,8 @@ const server = http.createServer(async (req, res) => {
         const rawAi = await callGeminiApi({ prompt, systemInstruction, responseSchema: false });
         resultHtml = rawAi.replace(/```html/g, '').replace(/```/g, '').trim();
       } catch (geminiErr) {
-        // High quality fallback explanations (English & Roman Urdu)
-        if (isUrdu) {
-          resultHtml = `
-            <h2>Cellular Respiration ka Mukammal Aur Aasan Khulasa (Roman Urdu) ⚡</h2>
-            <p>Tasavvur karein ke insani jism ek bohot bara industrial sheher hai, aur har cell (khaliya) is sheher mein chalne wali ek independent factory hai. Factory ki machineon ko 24 ghante run karne ke liye jis bijli ya current ki zaroorat hoti hai, biology mein usay <strong>ATP (Adenosine Triphosphate)</strong> kehte hain.</p>
-            
-            <h3>1. Powerhouse yani Mitochondria</h3>
-            <p>Cell ke andar ek bohot ahem power plant hota hai jise <strong>Mitochondria</strong> kehte hain. Yeh hamare khaye hue khane (glucose) aur saans ke zariye aane wali oxygen ko mila kar massive quantity mein ATP energy synthesize karta hai.</p>
-            
-            <h3>2. Energy Banane Ke 3 Bunyadi Marahil (Stages):</h3>
-            <ul>
-              <li><strong>Glycolysis:</strong> Glucose ka molecule cytoplasm mein break hota hai aur baghair oxygen ke 2 ATP banata hai.</li>
-              <li><strong>Krebs Cycle (Citric Acid Cycle):</strong> Mitochondria ke matrix mein fuel burn hota hai aur high-energy electrons (NADH & FADH2) hasil hotay hain.</li>
-              <li><strong>Electron Transport Chain (ETC):</strong> Yeh sab se bara turbine generator hai jo cell ki taqreeban 90% ATP (26-28 ATP) produce karta hai.</li>
-            </ul>
-
-            <h3>3. Exam ke Liye Golden Point (High-Yield):</h3>
-            <p>Terminal electron acceptor hamesha Oxygen hota hai. Agar oxygen na mile to yeh bara turbine ruk jata hai aur cell majboor ho kar Lactic Acid Fermentation shuru kar deta hai!</p>
-          `;
-        } else {
-          resultHtml = `
-            <h2>Cellular Respiration & Bioenergetics Breakdown ⚡</h2>
-            <p>Imagine your body is a thriving metropolis, and every single cell is an automated industrial factory. The universal electrical energy that powers all internal cellular machinery is <strong>ATP (Adenosine Triphosphate)</strong>.</p>
-            
-            <h3>1. The Powerhouse: Mitochondria</h3>
-            <p>Inside eukaryotic cells sits a dedicated energy organelle known as the <strong>Mitochondria</strong>. It combusts metabolic fuels (glucose/fatty acids) alongside molecular oxygen to generate massive batches of ATP.</p>
-            
-            <h3>2. The Three Sequential Energy Phases:</h3>
-            <ul>
-              <li><strong>Glycolysis:</strong> Anaerobic cleaving of glucose in the cytosol into two pyruvate units (net 2 ATP).</li>
-              <li><strong>Krebs Cycle:</strong> Oxidation of acetyl-CoA in the mitochondrial matrix to generate NADH & FADH2 electron carriers.</li>
-              <li><strong>Electron Transport Chain (Oxidative Phosphorylation):</strong> Inner-membrane ATP synthase utilizing the proton gradient to yield up to 30-32 ATP!</li>
-            </ul>
-
-            <h3>3. High-Yield Exam Takeaway:</h3>
-            <p>Oxygen acts as the terminal electron acceptor. Without it, oxidative phosphorylation halts, forcing cells into inefficient fermentation.</p>
-          `;
-        }
+        console.warn('Reader Explain Gemini fallback to document-based generator:', geminiErr.message);
+        resultHtml = buildExplanationFromText(text, language, style);
       }
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -673,25 +877,8 @@ const server = http.createServer(async (req, res) => {
         const prompt = `Source Notes:\n${documentText.slice(0, 6000)}\n\nStudent Question: "${question}"\nLanguage: ${langDirective}\n\nProvide direct, helpful answer in ${langDirective}:`;
         answer = await callGeminiApi({ prompt, systemInstruction, responseSchema: false });
       } catch (geminiErr) {
-        // Context-aware fallback response in Roman Urdu / English
-        const qLower = question.toLowerCase();
-        if (qLower.includes('atp') || qLower.includes('mitochondria') || qLower.includes('energy')) {
-          answer = isUrdu
-            ? 'Mitochondria cell ka powerhouse kehlata hai jo oxygen aur glucose ki madad se ATP energy banata hai. ATP cell ki primary currency hai jo tamam biological activities chalati hai.'
-            : 'Mitochondria acts as the cell powerhouse. It harnesses the electrochemical proton gradient across its inner membrane to drive ATP synthase, producing ATP energy for cellular functions.';
-        } else if (qLower.includes('glycolysis') || qLower.includes('cytoplasm') || qLower.includes('stage')) {
-          answer = isUrdu
-            ? 'Glycolysis respiration ka pehla stage hai jo mitochondria ke bahir cytoplasm mein hota hai aur baghair oxygen ke 2 ATP aur 2 NADH generate karta hai.'
-            : 'Glycolysis is the anaerobic initial breakdown of glucose in the cytosol, yielding 2 pyruvate, 2 net ATP, and 2 NADH before mitochondrial entry.';
-        } else if (qLower.includes('trap') || qLower.includes('exam')) {
-          answer = isUrdu
-            ? 'Exam Trap: Hamesha yaad rakhein ke Oxygen terminal electron acceptor hai. Agar oxygen na ho to ETC ruk jata hai aur cell Lactic Acid Fermentation shuru karta hai!'
-            : 'Exam Trap: Always remember that oxygen is the terminal electron acceptor. Without oxygen, oxidative phosphorylation halts completely!';
-        } else {
-          answer = isUrdu
-            ? `Aapke study notes ke mutabiq, "${question}" ka taluq cell ki metabolic pathways aur energy regulation se hai jo exam ke liye bohot zaroori topic hai.`
-            : `Based on your lecture notes, "${question}" relates directly to how the cell regulates enzymatic pathways and metabolic substrates to optimize learning retention.`;
-        }
+        console.warn('Reader Ask Gemini fallback to document-based answer:', geminiErr.message);
+        answer = buildAnswerFromText(question, documentText, language);
       }
 
       res.writeHead(200, { 'Content-Type': 'application/json' });

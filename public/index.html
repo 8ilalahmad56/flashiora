@@ -392,9 +392,10 @@
             const charCount = meta.charCount || extractedText.length || 0;
 
             // Save deck to Supabase Cloud Database (Module C: SM2Engine)
+            let createdCardCount = 0;
             if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
               try {
-                await window.FlashioraSupabase.SM2Engine.createDeck({
+                const createdDeck = await window.FlashioraSupabase.SM2Engine.createDeck({
                   title: file.name.replace(/\.[^/.]+$/, ""),
                   subject: 'Uploaded Study Notes',
                   description: `Uploaded from ${file.name} (${pageCount} pages, ${charCount} characters)`,
@@ -403,6 +404,37 @@
                   pageCount,
                   rawText: extractedText
                 });
+
+                // Auto-generate initial flashcards from the uploaded document
+                if (createdDeck && createdDeck.id && extractedText.trim().length > 20) {
+                  try {
+                    const fcRes = await fetch('/api/flashcards/generate', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        text: extractedText,
+                        title: createdDeck.title,
+                        count: 6
+                      })
+                    });
+                    if (fcRes.ok) {
+                      const fcData = await fcRes.json();
+                      if (fcData.success && Array.isArray(fcData.flashcards)) {
+                        for (const card of fcData.flashcards) {
+                          await window.FlashioraSupabase.SM2Engine.createFlashcard({
+                            deckId: createdDeck.id,
+                            question: card.question,
+                            expectedAnswer: card.expected_answer,
+                            hint: card.hint || ''
+                          });
+                          createdCardCount++;
+                        }
+                      }
+                    }
+                  } catch (fcErr) {
+                    console.warn('Auto flashcard generation skipped:', fcErr);
+                  }
+                }
               } catch (cloudErr) {
                 console.error('Could not save uploaded deck to Supabase:', cloudErr);
                 const errMsg = cloudErr?.message || 'Cloud database error';
@@ -427,7 +459,7 @@
             if (window.FlashioraNotify) {
               window.FlashioraNotify.notify({
                 title: 'Document Ready! 📁',
-                message: `"${file.name}" was uploaded and converted into a study deck!`,
+                message: `"${file.name}" uploaded with ${createdCardCount} flashcards created!`,
                 link: 'flashcards.html',
                 icon: '📁'
               });
@@ -436,7 +468,7 @@
             // Small delay to ensure the new deck is persisted before fetching
             await new Promise(res => setTimeout(res, 500));
             await renderUserDecks();
-            alert(`🎉 Success! "${file.name}" uploaded and synced to Supabase Cloud. You can now practice Active Recall Flashcards or take AI Quizzes on this document.`);
+            alert(`🎉 Success! "${file.name}" uploaded and synced to Supabase Cloud (${createdCardCount} flashcards created). You can now practice Active Recall Flashcards, AI Quiz, or PDF Reader on this document.`);
           } else {
             alert(`Upload failed: ${data.error}`);
           }
@@ -504,12 +536,13 @@
 
         decksContainer.innerHTML = '';
         savedDecks.forEach(deck => {
+          const cardCount = Array.isArray(deck.flashcards) ? deck.flashcards.length : 0;
           const cardEl = document.createElement('div');
           cardEl.className = 'card';
           cardEl.innerHTML = `
             <div class="card-header">
               <span class="badge badge-success">${deck.subject || 'Active Document'}</span>
-              <span style="font-size: 0.85rem; color: var(--text-muted);">${deck.page_count || 1} Page(s)</span>
+              <span style="font-size: 0.85rem; color: var(--text-muted);">${cardCount} Cards · ${deck.page_count || 1} Page(s)</span>
             </div>
             <h3 style="margin-bottom: 0.4rem;">${deck.title}</h3>
             <p style="font-size: 0.88rem; margin-bottom: 1.25rem; color: var(--text-secondary);">

@@ -112,6 +112,7 @@
           title: d.title,
           subject: d.subject || 'General',
           description: d.description || '',
+          rawText: d.raw_text || '',
           cards: (d.flashcards || []).map(c => ({
             id: c.id,
             deckId: c.deck_id,
@@ -547,11 +548,14 @@
             <div class="completion-flame">🎴</div>
             <h2>No Flashcards in "${deck.title}" Yet</h2>
             <p class="completion-subtitle">
-              This uploaded document doesn't have flashcards yet. Add a card below or take an AI Quiz to generate cards from wrong answers!
+              Generate flashcards automatically from your uploaded document, or add a custom card manually.
             </p>
-            <div class="completion-actions">
-              <button type="button" class="btn btn-primary" onclick="document.getElementById('btn-open-add-card')?.click()">
-                <span>+ Add Flashcard</span>
+            <div class="completion-actions" style="flex-wrap: wrap;">
+              <button type="button" id="btn-generate-cards-from-doc" class="btn btn-primary">
+                <span>✨ Generate Flashcards from File</span>
+              </button>
+              <button type="button" id="btn-add-custom-card" class="btn btn-outline">
+                <span>+ Add Custom Card</span>
               </button>
               <a href="quiz.html" class="btn btn-outline">
                 <span>Take AI Quiz →</span>
@@ -559,6 +563,79 @@
             </div>
           </div>
         `;
+
+        const genBtn = document.getElementById('btn-generate-cards-from-doc');
+        genBtn?.addEventListener('click', async () => {
+          const sourceText = (deck.rawText && deck.rawText.trim()) ? deck.rawText : '';
+          if (sourceText.length < 20) {
+            alert('⚠️ No readable text was saved for this older upload. Please re-upload your PDF on the Dashboard so flashcards can be generated from it.');
+            return;
+          }
+          genBtn.disabled = true;
+          genBtn.innerHTML = '<span>Generating Flashcards...</span><span class="spinner-inline">⏳</span>';
+          try {
+            const res = await fetch('/api/flashcards/generate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: sourceText, title: deck.title, count: 6 })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success || !Array.isArray(data.flashcards) || data.flashcards.length === 0) {
+              throw new Error(data.error || 'Could not generate flashcards from this document.');
+            }
+            let createdCount = 0;
+            for (const c of data.flashcards) {
+              await window.FlashioraSupabase.SM2Engine.createFlashcard({
+                deckId: deck.id,
+                question: c.question,
+                expectedAnswer: c.expected_answer,
+                hint: c.hint || ''
+              });
+              createdCount++;
+            }
+            if (window.FlashioraNotify) {
+              window.FlashioraNotify.notify({
+                title: 'Flashcards Created! 🎴',
+                message: `${createdCount} flashcards generated for "${deck.title}".`,
+                link: 'flashcards.html',
+                icon: '🎴'
+              });
+            }
+            await loadDecks();
+            state.activeDeckId = deck.id;
+            refreshActiveCards();
+            renderDeckDropdown();
+            renderCurrentCard();
+          } catch (err) {
+            alert('⚠️ ' + (err.message || 'Failed to generate flashcards.'));
+            genBtn.disabled = false;
+            genBtn.innerHTML = '<span>✨ Generate Flashcards from File</span>';
+          }
+        });
+
+        const addBtn = document.getElementById('btn-add-custom-card');
+        addBtn?.addEventListener('click', async () => {
+          const q = prompt('Enter the Flashcard Question:');
+          if (!q || !q.trim()) return;
+          const a = prompt('Enter the Expected Answer:');
+          if (!a || !a.trim()) return;
+          const h = prompt('Optional Hint (or leave blank):') || '';
+          try {
+            await window.FlashioraSupabase.SM2Engine.createFlashcard({
+              deckId: deck.id,
+              question: q.trim(),
+              expectedAnswer: a.trim(),
+              hint: h.trim()
+            });
+            await loadDecks();
+            state.activeDeckId = deck.id;
+            refreshActiveCards();
+            renderDeckDropdown();
+            renderCurrentCard();
+          } catch (err) {
+            alert('⚠️ Could not save flashcard: ' + (err.message || 'Error'));
+          }
+        });
         return;
       }
 
