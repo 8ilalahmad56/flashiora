@@ -122,22 +122,23 @@
         if (displayName) {
           const initials = user.initials || displayName.slice(0, 2).toUpperCase();
           menu.href = '#';
+          menu.title = `Signed in as ${displayName} — Click to Sign Out`;
           menu.innerHTML = `
             <div class="user-avatar" style="background: var(--primary); color: #fff;">${initials}</div>
-            <span style="font-weight: 700;">${displayName}</span>
-            <button type="button" class="btn-signout-nav" title="Sign Out" style="background: none; border: none; cursor: pointer; font-size: 1rem; margin-left: 0.35rem; color: var(--text-muted);">🚪</button>
+            <span style="font-weight: 700;">Sign Out</span>
           `;
 
-          const signoutBtn = menu.querySelector('.btn-signout-nav');
-          signoutBtn?.addEventListener('click', (e) => {
+          menu.onclick = (e) => {
             e.preventDefault();
             e.stopPropagation();
             if (confirm('Are you sure you want to sign out?')) {
               Auth.signOut();
             }
-          });
+          };
         } else {
           menu.href = 'auth.html';
+          menu.title = 'Sign In / Sign Up';
+          menu.onclick = null;
           menu.innerHTML = `
             <span class="btn btn-primary btn-sm" style="padding: 0.35rem 0.85rem; font-size: 0.85rem;">Sign In / Sign Up</span>
           `;
