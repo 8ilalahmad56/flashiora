@@ -701,8 +701,8 @@ const server = http.createServer(async (req, res) => {
 
       let cards;
       try {
-        const systemInstruction = `You are an expert active-recall tutor. Generate exactly ${count} study flashcards in JSON from the provided document.`;
-        const prompt = `Document Title: ${title}\nStudy Material:\n${text.slice(0, 8000)}\n\nReturn exactly ${count} flashcards as JSON:\n[{"question":"...","expected_answer":"...","hint":"..."}]`;
+        const systemInstruction = `You are an expert active-recall tutor. Generate exactly ${count} study flashcards in JSON from the provided document. IMPORTANT RULES: (1) Each "question" must be a clear, specific conceptual question. (2) Each "expected_answer" MUST be a concise 1-3 sentence conceptual explanation written in your OWN words — do NOT copy or paste raw sentences from the document. The answer must explain the concept clearly and accurately. (3) Each "hint" should be a short single-word or short-phrase clue.`;
+        const prompt = `Document Title: ${title}\nStudy Material:\n${text.slice(0, 8000)}\n\nReturn exactly ${count} flashcards as a JSON array. The expected_answer for each card must be a conceptual explanation in your own words, NOT a copy of the source text:\n[{"question":"...","expected_answer":"...","hint":"..."}]`;
         cards = await callGeminiApi({ prompt, systemInstruction, responseSchema: true });
         if (!Array.isArray(cards) || cards.length === 0) {
           throw new Error('Invalid flashcards array from Gemini');
@@ -763,16 +763,32 @@ const server = http.createServer(async (req, res) => {
         const prompt = `Question: "${question}"\nModel Answer: "${expectedAnswer}"\nStudent Typed Answer: "${studentAnswer}"\nEvaluate conceptual understanding in JSON: {"grade":"correct"|"partially_correct"|"incorrect","score_percentage":85,"sm2_quality":4,"feedback":"..."}`;
         gradeResult = await callGeminiApi({ prompt, responseSchema: true });
       } catch {
-        const len = (studentAnswer || '').trim().length;
-        const isGood = len > 10;
-        gradeResult = {
-          grade: isGood ? 'correct' : 'partially_correct',
-          score_percentage: isGood ? 90 : 65,
-          sm2_quality: isGood ? 4 : 3,
-          feedback: isGood 
-            ? "Excellent active recall! You correctly captured the core concept and key terminology."
-            : "Partially correct. You identified the subject but missed key qualifying details."
-        };
+        // Fallback: keyword match between student answer and expected answer
+        const studentClean = (studentAnswer || '').toLowerCase().trim();
+        const expectedClean = (expectedAnswer || '').toLowerCase().trim();
+        const stopWords = new Set(['what', 'which', 'that', 'with', 'from', 'have', 'this', 'their', 'they', 'through', 'about', 'where', 'when', 'into']);
+        const expectedWords = expectedClean.replace(/[^\w\s]/g, '').split(/\s+/).filter(w => w.length >= 4 && !stopWords.has(w));
+        let matchedCount = 0;
+        expectedWords.forEach(w => { if (studentClean.includes(w)) matchedCount++; });
+        const matchRatio = expectedWords.length > 0 ? matchedCount / expectedWords.length : 0;
+        let grade, sm2Quality, feedback, score_percentage;
+        if (studentClean.length < 5) {
+          grade = 'incorrect'; sm2Quality = 1; score_percentage = 0;
+          feedback = 'Answer too short — could not be evaluated.';
+        } else if (matchRatio >= 0.60) {
+          grade = 'correct'; sm2Quality = matchRatio >= 0.85 ? 5 : 4;
+          score_percentage = Math.round(matchRatio * 100);
+          feedback = 'Good recall! You captured the core concepts.';
+        } else if (matchRatio >= 0.30) {
+          grade = 'partially_correct'; sm2Quality = 3;
+          score_percentage = Math.round(matchRatio * 100);
+          feedback = 'Partially correct. You identified some key ideas but missed important details.';
+        } else {
+          grade = 'incorrect'; sm2Quality = 1;
+          score_percentage = Math.round(matchRatio * 100);
+          feedback = 'Needs review. Key terms were missing from your answer.';
+        }
+        gradeResult = { grade, score_percentage, sm2_quality: sm2Quality, feedback };
       }
 
       // Calculate SM-2 for this response

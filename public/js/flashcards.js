@@ -19,10 +19,12 @@
   const state = {
     decks: [],
     activeDeckId: null,
-    activeFilter: 'due', // 'due' (Due Today only) or 'all' (All cards in deck)
+    activeFilter: 'all', // 'due' or 'all'
     activeCards: [],
     currentIndex: 0,
+    selectedCardCount: 3, // how many cards to study this session
     isGrading: false,
+    sessionRated: {}, // tracks which cards have been SM-2 rated this session
     sessionStats: {
       reviewedCount: 0,
       correctCount: 0,
@@ -48,6 +50,8 @@
     el.btnFlipToggle = document.getElementById('btn-flip-toggle');
     el.btnPrevCard = document.getElementById('btn-prev-card');
     el.btnNextCard = document.getElementById('btn-next-card');
+    el.btnDoneSession = document.getElementById('btn-done-session');
+    el.qCountBtns = document.querySelectorAll('.q-count-btn');
 
     // Back face display
     el.aiEvalBanner = document.getElementById('ai-eval-banner');
@@ -161,7 +165,7 @@
     return state.decks.find(d => d.id === state.activeDeckId) || state.decks[0];
   }
 
-  // Update card list according to filter (Due Today vs All Cards)
+  // Update card list according to filter (Due Today vs All Cards) and selected count
   function refreshActiveCards() {
     const deck = getActiveDeck();
     if (!deck || !deck.cards) {
@@ -169,11 +173,15 @@
       return;
     }
 
+    let pool;
     if (state.activeFilter === 'due') {
-      state.activeCards = SM2Engine.filterDueCards(deck.cards);
+      pool = SM2Engine.filterDueCards(deck.cards);
     } else {
-      state.activeCards = [...deck.cards];
+      pool = [...deck.cards];
     }
+
+    // Limit to selectedCardCount
+    state.activeCards = pool.slice(0, state.selectedCardCount);
 
     // Reset index if out of bounds
     if (state.currentIndex >= state.activeCards.length) {
@@ -259,7 +267,16 @@
     el.progressBar.style.width = `${pct}%`;
 
     el.btnPrevCard.disabled = state.currentIndex === 0;
-    el.btnNextCard.disabled = state.currentIndex === state.activeCards.length - 1;
+
+    const isLastCard = state.currentIndex === state.activeCards.length - 1;
+    if (isLastCard) {
+      el.btnNextCard.style.display = 'none';
+      if (el.btnDoneSession) el.btnDoneSession.style.display = '';
+    } else {
+      el.btnNextCard.style.display = '';
+      el.btnNextCard.disabled = false;
+      if (el.btnDoneSession) el.btnDoneSession.style.display = 'none';
+    }
 
     // Pre-calculate SM-2 button hints on reverse face
     renderSm2Buttons(card);
@@ -306,43 +323,62 @@
     const studentClean = studentAnswer.toLowerCase().trim();
     const expectedClean = expectedAnswer.toLowerCase().trim();
 
+    // Blank / too-short answer is always incorrect
+    if (studentClean.length < 5) {
+      return {
+        grade: 'incorrect',
+        score_percentage: 0,
+        sm2_quality: 1,
+        feedback: 'Needs review. Your answer was too short. Try recalling the concept in full sentences.'
+      };
+    }
+
     // Extract significant keywords (length >= 4, ignoring common stop words)
-    const stopWords = new Set(['what', 'which', 'that', 'with', 'from', 'have', 'this', 'their', 'they', 'through', 'about', 'where', 'when', 'into']);
+    const stopWords = new Set(['what', 'which', 'that', 'with', 'from', 'have', 'this', 'their', 'they', 'through', 'about', 'where', 'when', 'into', 'also', 'more', 'some', 'will', 'been', 'were', 'used', 'uses', 'using', 'make', 'made', 'gives', 'given']);
     const expectedWords = expectedClean
       .replace(/[^\w\s]/g, '')
       .split(/\s+/)
       .filter(w => w.length >= 4 && !stopWords.has(w));
+
+    if (expectedWords.length === 0) {
+      // No meaningful keywords to match — give benefit of the doubt only if answer is long
+      const scorePct = Math.min(Math.round(studentClean.length / 3), 60);
+      return {
+        grade: scorePct >= 40 ? 'partially_correct' : 'incorrect',
+        score_percentage: scorePct,
+        sm2_quality: scorePct >= 40 ? 3 : 1,
+        feedback: 'Could not fully evaluate — please compare your answer to the model answer below.'
+      };
+    }
 
     let matchedCount = 0;
     expectedWords.forEach(w => {
       if (studentClean.includes(w)) matchedCount++;
     });
 
-    const matchRatio = expectedWords.length > 0 ? (matchedCount / expectedWords.length) : 0.5;
-    const lengthRatio = Math.min(studentClean.length / (expectedClean.length * 0.4), 1.0);
-    const scorePct = Math.round((matchRatio * 0.65 + lengthRatio * 0.35) * 100);
+    // Pure keyword match ratio — no length bonus
+    const matchRatio = matchedCount / expectedWords.length;
+    const scorePct = Math.round(matchRatio * 100);
 
-    let grade = 'incorrect';
-    let sm2Quality = 1;
-    let feedback = '';
+    let grade, sm2Quality, feedback;
 
-    if (scorePct >= 70 || matchRatio >= 0.55) {
+    if (matchRatio >= 0.60) {
       grade = 'correct';
-      sm2Quality = scorePct >= 85 ? 5 : 4;
-      feedback = 'Outstanding active recall! You accurately retrieved the core scientific concepts and necessary terminology.';
-    } else if (scorePct >= 40 || matchRatio >= 0.28) {
+      sm2Quality = matchRatio >= 0.85 ? 5 : 4;
+      feedback = 'Outstanding active recall! You accurately retrieved the core concepts and key terminology.';
+    } else if (matchRatio >= 0.30) {
       grade = 'partially_correct';
       sm2Quality = 3;
-      feedback = 'Solid effort! You identified key foundational elements, but missed secondary qualifying mechanisms. Review the model answer.';
+      feedback = 'Solid effort! You captured some key ideas but missed important details. Review the model answer carefully.';
     } else {
       grade = 'incorrect';
       sm2Quality = 1;
-      feedback = 'Needs review. Important conceptual terms were absent. Take a moment to study the model answer before proceeding.';
+      feedback = 'Needs review. Important conceptual terms were absent from your answer. Study the model answer before moving on.';
     }
 
     return {
       grade,
-      score_percentage: Math.max(10, Math.min(100, scorePct)),
+      score_percentage: Math.max(5, Math.min(100, scorePct)),
       sm2_quality: sm2Quality,
       feedback
     };
@@ -459,6 +495,7 @@
 
     // Apply SM-2 algorithm update
     SM2Engine.applyReview(card, qualityScore);
+    state.sessionRated[state.currentIndex] = true;
     state.sessionStats.reviewedCount++;
 
     // Notify streak tracker if available
@@ -604,7 +641,7 @@
             await loadDecks();
             state.activeDeckId = deck.id;
             refreshActiveCards();
-            renderDeckDropdown();
+            populateDeckDropdown();
             renderCurrentCard();
           } catch (err) {
             alert('⚠️ ' + (err.message || 'Failed to generate flashcards.'));
@@ -630,7 +667,7 @@
             await loadDecks();
             state.activeDeckId = deck.id;
             refreshActiveCards();
-            renderDeckDropdown();
+            populateDeckDropdown();
             renderCurrentCard();
           } catch (err) {
             alert('⚠️ Could not save flashcard: ' + (err.message || 'Error'));
@@ -744,17 +781,46 @@
       }
     });
 
+    // Next card — only allowed AFTER SM-2 rating
     el.btnNextCard?.addEventListener('click', () => {
+      if (!state.sessionRated[state.currentIndex]) {
+        alert('⚠️ Please flip the card and select your SM-2 Memory Rating before moving to the next card.');
+        return;
+      }
       if (state.currentIndex < state.activeCards.length - 1) {
         state.currentIndex++;
         renderCurrentCard();
       }
     });
 
+    // Done session button — only allowed after SM-2 rating on last card
+    el.btnDoneSession?.addEventListener('click', () => {
+      if (!state.sessionRated[state.currentIndex]) {
+        alert('⚠️ Please flip the card and select your SM-2 Memory Rating before finishing the session!');
+        return;
+      }
+      showCompletionView();
+    });
+
+    // Card count selector buttons
+    el.qCountBtns?.forEach(btn => {
+      btn.addEventListener('click', function () {
+        el.qCountBtns.forEach(b => b.classList.remove('active'));
+        this.classList.add('active');
+        state.selectedCardCount = parseInt(this.getAttribute('data-count'), 10);
+        state.currentIndex = 0;
+        state.sessionRated = {};
+        state.sessionStats = { reviewedCount: 0, correctCount: 0, partialCount: 0, againCount: 0 };
+        refreshActiveCards();
+        renderCurrentCard();
+      });
+    });
+
     // Filter Tabs
     el.tabDueToday?.addEventListener('click', () => {
       state.activeFilter = 'due';
       state.currentIndex = 0;
+      state.sessionRated = {};
       refreshActiveCards();
       renderCurrentCard();
     });
@@ -762,6 +828,7 @@
     el.tabAllCards?.addEventListener('click', () => {
       state.activeFilter = 'all';
       state.currentIndex = 0;
+      state.sessionRated = {};
       refreshActiveCards();
       renderCurrentCard();
     });
@@ -771,6 +838,7 @@
       state.activeDeckId = e.target.value;
       localStorage.setItem(ACTIVE_DECK_KEY, state.activeDeckId);
       state.currentIndex = 0;
+      state.sessionRated = {};
       refreshActiveCards();
       renderCurrentCard();
     });
@@ -883,7 +951,6 @@
   window.FlashioraCards = {
     state,
     loadDecks,
-    saveDecks,
     renderCurrentCard
   };
 })();

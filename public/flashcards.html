@@ -55,6 +55,15 @@
             </select>
           </div>
 
+          <!-- Card Count Selector -->
+          <div class="q-count-row" style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+            <span style="font-size:0.82rem; color:var(--text-muted); font-weight:600;">Cards:</span>
+            <button type="button" class="q-count-btn active" data-count="3">3</button>
+            <button type="button" class="q-count-btn" data-count="5">5</button>
+            <button type="button" class="q-count-btn" data-count="10">10</button>
+            <button type="button" class="q-count-btn" data-count="20">20</button>
+          </div>
+
           <div class="deck-filter-tabs" role="tablist" aria-label="Review Mode">
             <button type="button" id="tab-due-today" class="tab-filter-btn active" role="tab" aria-selected="true">
               Due Today <span class="tab-badge" id="badge-due-count">0</span>
@@ -217,6 +226,9 @@
           </button>
           <button id="btn-next-card" class="btn btn-primary">
             <span>Next Card →</span>
+          </button>
+          <button id="btn-done-session" class="btn btn-primary" style="display:none; background: var(--success, #10b981); border-color: var(--success, #10b981);">
+            <span>✅ Done — See Results</span>
           </button>
         </div>
 

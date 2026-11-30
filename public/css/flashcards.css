@@ -407,6 +407,43 @@
   background: var(--bg-secondary);
 }
 
+/* Card Count Selector Buttons */
+.card-count-group {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: nowrap;
+}
+
+.card-count-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+  margin-right: 0.25rem;
+}
+
+.q-count-btn {
+  padding: 0.3rem 0.75rem;
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-full, 9999px);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+  line-height: 1.4;
+}
+
+.q-count-btn.active,
+.q-count-btn:hover {
+  background: #10b981;
+  border-color: #10b981;
+  color: #fff;
+}
+
 /* Filter Mode Tabs (Due Today vs All Cards) */
 .deck-filter-tabs {
   display: flex;
