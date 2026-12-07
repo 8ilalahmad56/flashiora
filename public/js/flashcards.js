@@ -350,75 +350,6 @@
   }
 
   /**
-   * Client-side Semantic Evaluation Fallback
-   * Ensures instant, offline-resilient grading if backend API is not running
-   */
-  function evaluateLocally(question, expectedAnswer, studentAnswer) {
-    const studentClean = studentAnswer.toLowerCase().trim();
-    const expectedClean = expectedAnswer.toLowerCase().trim();
-
-    // Blank / too-short answer is always incorrect
-    if (studentClean.length < 5) {
-      return {
-        grade: 'incorrect',
-        score_percentage: 0,
-        sm2_quality: 1,
-        feedback: 'Needs review. Your answer was too short. Try recalling the concept in full sentences.'
-      };
-    }
-
-    // Extract significant keywords (length >= 4, ignoring common stop words)
-    const stopWords = new Set(['what', 'which', 'that', 'with', 'from', 'have', 'this', 'their', 'they', 'through', 'about', 'where', 'when', 'into', 'also', 'more', 'some', 'will', 'been', 'were', 'used', 'uses', 'using', 'make', 'made', 'gives', 'given']);
-    const expectedWords = expectedClean
-      .replace(/[^\w\s]/g, '')
-      .split(/\s+/)
-      .filter(w => w.length >= 4 && !stopWords.has(w));
-
-    if (expectedWords.length === 0) {
-      // No meaningful keywords to match — give benefit of the doubt only if answer is long
-      const scorePct = Math.min(Math.round(studentClean.length / 3), 60);
-      return {
-        grade: scorePct >= 40 ? 'partially_correct' : 'incorrect',
-        score_percentage: scorePct,
-        sm2_quality: scorePct >= 40 ? 3 : 1,
-        feedback: 'Could not fully evaluate — please compare your answer to the model answer below.'
-      };
-    }
-
-    let matchedCount = 0;
-    expectedWords.forEach(w => {
-      if (studentClean.includes(w)) matchedCount++;
-    });
-
-    // Pure keyword match ratio — no length bonus
-    const matchRatio = matchedCount / expectedWords.length;
-    const scorePct = Math.round(matchRatio * 100);
-
-    let grade, sm2Quality, feedback;
-
-    if (matchRatio >= 0.60) {
-      grade = 'correct';
-      sm2Quality = matchRatio >= 0.85 ? 5 : 4;
-      feedback = 'Outstanding active recall! You accurately retrieved the core concepts and key terminology.';
-    } else if (matchRatio >= 0.30) {
-      grade = 'partially_correct';
-      sm2Quality = 3;
-      feedback = 'Solid effort! You captured some key ideas but missed important details. Review the model answer carefully.';
-    } else {
-      grade = 'incorrect';
-      sm2Quality = 1;
-      feedback = 'Needs review. Important conceptual terms were absent from your answer. Study the model answer before moving on.';
-    }
-
-    return {
-      grade,
-      score_percentage: Math.max(5, Math.min(100, scorePct)),
-      sm2_quality: sm2Quality,
-      feedback
-    };
-  }
-
-  /**
    * Handle Active Recall Answer Submission & AI Evaluation
    */
   async function handleCheckAndFlip() {
@@ -448,9 +379,10 @@
     el.btnCheckAndFlip.innerHTML = '<span>Evaluating with AI...</span><span class="spinner-inline">⏳</span>';
 
     let evaluation = null;
+    let gradeError = '';
 
     try {
-      // Call Flashiora Backend API
+      // Call Flashiora Backend API (Gemini AI Semantic Grader)
       const response = await fetch('/api/flashcards/grade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -464,19 +396,23 @@
         })
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data && data.evaluation) {
-          evaluation = data.evaluation;
-        }
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data && data.evaluation) {
+        evaluation = data.evaluation;
+      } else {
+        gradeError = data.error || `AI grading returned HTTP ${response.status}`;
       }
     } catch (err) {
-      console.warn('Backend /api/flashcards/grade unreachable, utilizing client-side semantic grader.', err);
+      console.warn('Backend /api/flashcards/grade unreachable:', err);
+      gradeError = 'Could not reach the Flashiora AI server. Please check your connection and try again.';
     }
 
-    // Fallback if backend was offline or errored
     if (!evaluation) {
-      evaluation = evaluateLocally(card.question, card.expectedAnswer, typedAnswer);
+      state.isGrading = false;
+      el.btnCheckAndFlip.disabled = false;
+      el.btnCheckAndFlip.innerHTML = '<span>Check Answer & Flip</span><span>🔄</span>';
+      alert(`⚠️ AI Evaluation Unavailable:\n${gradeError}\n\nPlease try again so Gemini AI can evaluate your answer accurately.`);
+      return;
     }
 
     // 2. Populate Card Back Face
@@ -645,10 +581,11 @@
           genBtn.disabled = true;
           genBtn.innerHTML = '<span>Generating Flashcards...</span><span class="spinner-inline">⏳</span>';
           try {
+            const requestedCount = Math.max(state.selectedCardCount || 6, 6);
             const res = await fetch('/api/flashcards/generate', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ text: sourceText, title: deck.title, count: 6 })
+              body: JSON.stringify({ text: sourceText, title: deck.title, count: requestedCount })
             });
             const data = await res.json();
             if (!res.ok || !data.success || !Array.isArray(data.flashcards) || data.flashcards.length === 0) {

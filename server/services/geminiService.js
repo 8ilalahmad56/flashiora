@@ -1,29 +1,120 @@
+import crypto from 'crypto';
 import { callGemini } from '../config/gemini.js';
+import { isReadableDocumentText, selectRelevantContext } from './pdfService.js';
+
+// ===================================================================
+// IN-MEMORY RESPONSE CACHE (Cost & Latency Optimization)
+// ===================================================================
+const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const CACHE_MAX_ENTRIES = 200;
+const aiResponseCache = new Map();
+
+function makeCacheKey(operation, payload) {
+  const hash = crypto
+    .createHash('sha256')
+    .update(`${operation}:${JSON.stringify(payload)}`)
+    .digest('hex');
+  return hash;
+}
+
+function getCached(key) {
+  const entry = aiResponseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.createdAt > CACHE_TTL_MS) {
+    aiResponseCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setCached(key, value) {
+  if (aiResponseCache.size >= CACHE_MAX_ENTRIES) {
+    const oldestKey = aiResponseCache.keys().next().value;
+    if (oldestKey) aiResponseCache.delete(oldestKey);
+  }
+  aiResponseCache.set(key, { value, createdAt: Date.now() });
+}
+
+// ===================================================================
+// TEXT & RESPONSE VALIDATION HELPERS
+// ===================================================================
+function normalizeForComparison(str) {
+  return (str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function jaccardSimilarity(a, b) {
+  const setA = new Set(normalizeForComparison(a).split(' ').filter(w => w.length > 2));
+  const setB = new Set(normalizeForComparison(b).split(' ').filter(w => w.length > 2));
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let intersection = 0;
+  for (const w of setA) {
+    if (setB.has(w)) intersection++;
+  }
+  return intersection / (setA.size + setB.size - intersection);
+}
 
 /**
- * SuperMemo SM-2 Interval Calculation Engine
- * EF' = EF + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
+ * Detect whether a generated answer was copied almost verbatim from the PDF text.
  */
-export function calculateSM2({ easinessFactor = 2.5, repetitions = 0, intervalDays = 0, qualityScore }) {
-  let newRepetitions = repetitions;
-  let newInterval = intervalDays;
-  let newEF = easinessFactor + (0.1 - (5 - qualityScore) * (0.08 + (5 - qualityScore) * 0.02));
+function isCopiedFromSource(answerText, sourceText) {
+  const cleanAns = normalizeForComparison(answerText);
+  const cleanSrc = normalizeForComparison(sourceText);
+  if (cleanAns.length < 30 || !cleanSrc) return false;
 
-  // Minimum EF constraint in SM-2 is 1.3
+  // Direct long substring match (ignoring short phrases)
+  if (cleanAns.length >= 45 && cleanSrc.includes(cleanAns)) {
+    return true;
+  }
+
+  // Sliding 8-word window match ratio
+  const ansWords = cleanAns.split(' ');
+  if (ansWords.length >= 10) {
+    let matchedWindows = 0;
+    const totalWindows = ansWords.length - 7;
+    for (let i = 0; i <= ansWords.length - 8; i++) {
+      const phrase = ansWords.slice(i, i + 8).join(' ');
+      if (cleanSrc.includes(phrase)) matchedWindows++;
+    }
+    if (totalWindows > 0 && matchedWindows / totalWindows >= 0.45) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function assertReadableInput(text, contextLabel = 'document') {
+  if (!isReadableDocumentText(text)) {
+    throw new Error(`The ${contextLabel} does not contain enough readable text to analyze. Please upload a text-based PDF or study notes.`);
+  }
+}
+
+// ===================================================================
+// SUPERMEMO SM-2 INTERVAL ENGINE
+// ===================================================================
+export function calculateSM2({ easinessFactor = 2.5, repetitions = 0, intervalDays = 0, qualityScore }) {
+  const ef = Number(easinessFactor) || 2.5;
+  let newRepetitions = Number(repetitions) || 0;
+  let newInterval = Number(intervalDays) || 0;
+  const q = Number(qualityScore) ?? 4;
+
+  let newEF = ef + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02));
   if (newEF < 1.3) newEF = 1.3;
 
-  if (qualityScore < 3) {
-    // Failure / Reset
+  if (q < 3) {
     newRepetitions = 0;
     newInterval = 1;
   } else {
-    // Success
     if (newRepetitions === 0) {
       newInterval = 1;
     } else if (newRepetitions === 1) {
       newInterval = 6;
     } else {
-      newInterval = Math.round(intervalDays * newEF);
+      newInterval = Math.round(newInterval * newEF);
     }
     newRepetitions += 1;
   }
@@ -39,109 +130,548 @@ export function calculateSM2({ easinessFactor = 2.5, repetitions = 0, intervalDa
   };
 }
 
-/**
- * Generate configurable MCQs from study text
- */
-export async function generateMCQs({ text, count = 5, difficulty = 'medium' }) {
-  const systemInstruction = `You are an expert university examiner. Given study material, generate exactly ${count} multiple-choice questions (MCQs) at ${difficulty} difficulty level. Each question must have exactly 4 choices (A, B, C, D), exactly 1 correct answer, and an insightful hint.`;
-
-  const prompt = `Study Material:\n"""\n${text.slice(0, 12000)}\n"""\n\nGenerate ${count} questions in strict JSON format:
-[
-  {
-    "question": "Clear question text",
-    "options": ["Option A", "Option B", "Option C", "Option D"],
-    "correct_index": 0,
-    "hint": "1-sentence memory hint"
+// ===================================================================
+// 1. AI FLASHCARD GENERATION (Conceptual Synthesis + Validation)
+// ===================================================================
+const FLASHCARD_SCHEMA = {
+  type: 'ARRAY',
+  items: {
+    type: 'OBJECT',
+    properties: {
+      question: { type: 'STRING' },
+      expected_answer: { type: 'STRING' },
+      hint: { type: 'STRING' },
+      question_type: { type: 'STRING' }
+    },
+    required: ['question', 'expected_answer', 'hint']
   }
-]`;
+};
 
-  try {
-    return await callGemini({ systemInstruction, prompt, responseSchema: true });
-  } catch (err) {
-    // Fallback template if live API key is not yet set
-    return [
-      {
-        question: "What is the primary role of mitochondria in eukaryotic cellular respiration?",
-        options: ["Generate cellular ATP via oxidative phosphorylation", "Synthesize ribosomal RNA", "Package proteins for vesicle secretion", "Degrade fatty acids via pinocytosis"],
-        correct_index: 0,
-        hint: "Often called the powerhouse of the cell."
-      },
-      {
-        question: "Which Spaced Repetition parameter prevents the forgetting curve by modeling recall difficulty?",
-        options: ["Easiness Factor (EF)", "Loss Gradient Decay", "Batch Normalization Rate", "Poisson Repetition Step"],
-        correct_index: 0,
-        hint: "Baseline starts at 2.5 in the SuperMemo SM-2 algorithm."
-      }
-    ];
+function sanitizeFlashcards(rawCards, count) {
+  if (!Array.isArray(rawCards)) return [];
+  const valid = [];
+
+  for (const item of rawCards) {
+    if (!item || typeof item !== 'object') continue;
+    const question = String(item.question || '').trim();
+    const expectedAnswer = String(item.expected_answer || item.expectedAnswer || item.answer || '').trim();
+    const hint = String(item.hint || '').trim() || 'Think about the core concept and how it works.';
+    const questionType = String(item.question_type || 'conceptual').trim();
+
+    if (question.length < 8 || expectedAnswer.length < 12) continue;
+
+    // Deduplicate near-identical questions
+    const isDuplicate = valid.some(existing => jaccardSimilarity(existing.question, question) >= 0.72);
+    if (isDuplicate) continue;
+
+    valid.push({
+      question,
+      expected_answer: expectedAnswer,
+      hint,
+      question_type: questionType
+    });
+
+    if (valid.length >= count) break;
   }
+
+  return valid;
 }
 
-/**
- * AI "Explain Why" Diagnostic for missed MCQ questions
- */
-export async function explainMissedMCQ({ question, options, correctIndex, selectedIndex, contextText = '' }) {
-  const correctOption = options[correctIndex];
-  const selectedOption = options[selectedIndex];
+export async function generateFlashcards({ text, title = 'Study Notes', count = 6 }) {
+  assertReadableInput(text, 'uploaded document');
+  const requestedCount = Math.max(1, Math.min(20, parseInt(count, 10) || 6));
+  const contextText = selectRelevantContext(text, { maxChars: 14000 });
 
-  const systemInstruction = `You are a supportive, insightful academic tutor. A student selected the wrong answer on an exam question. Explain why the correct answer is right and why their chosen answer represents a common conceptual misunderstanding.`;
+  const cacheKey = makeCacheKey('flashcards', { title, count: requestedCount, contextText });
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const systemInstruction = `You are an expert cognitive science tutor creating active-recall flashcards from a student's study material.
+
+Your core job is PEDAGOGICAL SYNTHESIS — not text extraction:
+1. Read and deeply understand the source material, identifying key concepts, mechanisms, relationships, causes/effects, and applications.
+2. Write each "question" and "expected_answer" completely in your OWN clear, natural educational phrasing so a student truly learns the concept.
+3. NEVER copy or lightly rearrange complete sentences verbatim from the source document into expected_answer. Rephrase, explain what it means, and clarify relationships or examples based strictly on the document.
+4. Distribute questions across four cognitive styles:
+   - conceptual ("What is the underlying idea behind..." / "Why does...")
+   - definition ("In simple terms, what does X mean and what role does it play?")
+   - understanding ("How does X affect Y?" / "What happens if...")
+   - application ("In what practical situation would you apply X?")
+5. Stay 100% factually faithful to the source material. Never invent external facts unsupported by the document.
+6. Ensure every flashcard covers a distinct concept — zero duplicates or repetitive phrasing.
+7. Keep answers concise (1 to 3 clear sentences) and include a short, helpful memory hint.`;
+
+  const prompt = `Document Title: ${title}
+Required Flashcard Count: ${requestedCount}
+
+Source Study Material:
+"""
+${contextText}
+"""
+
+Synthesize ${requestedCount} high-quality, non-duplicate active-recall flashcards covering the key concepts across this material.
+Remember: demonstrate true understanding by explaining expected_answer in fresh, clear educational language grounded in the material — never copy PDF sentences directly.`;
+
+  const rawResult = await callGemini({
+    systemInstruction,
+    prompt,
+    responseSchema: FLASHCARD_SCHEMA,
+    temperature: 0.45,
+    maxOutputTokens: 4096
+  });
+
+  let cards = sanitizeFlashcards(rawResult, requestedCount);
+
+  if (cards.length === 0) {
+    throw new Error('Gemini did not return valid flashcards for this document. Please try again.');
+  }
+
+  // Quality Gate: Check if too many answers appear copied verbatim from the source PDF
+  const copiedIndices = [];
+  cards.forEach((c, idx) => {
+    if (isCopiedFromSource(c.expected_answer, contextText)) {
+      copiedIndices.push(idx);
+    }
+  });
+
+  if (copiedIndices.length > 0 && copiedIndices.length >= Math.ceil(cards.length / 2)) {
+    const rewritePrompt = `The following flashcards have answers that mirror the source text too closely. Rewrite ONLY their "expected_answer" and improve "question" where helpful so every card clearly explains the concept in fresh, student-friendly words while staying 100% accurate to the source facts. Keep the exact same count (${cards.length}).
+
+Flashcards to refine:
+${JSON.stringify(cards)}
+
+Source reference for factual accuracy:
+"""
+${contextText.slice(0, 7000)}
+"""`;
+
+    try {
+      const refined = await callGemini({
+        systemInstruction: 'You rewrite study flashcard answers into clear, conceptual explanations in your own words without copying source sentences verbatim.',
+        prompt: rewritePrompt,
+        responseSchema: FLASHCARD_SCHEMA,
+        temperature: 0.5,
+        maxOutputTokens: 4096
+      });
+      const refinedCards = sanitizeFlashcards(refined, requestedCount);
+      if (refinedCards.length >= Math.min(cards.length, 2)) {
+        cards = refinedCards;
+      }
+    } catch (rewriteErr) {
+      console.warn('Flashcard conceptual rewrite pass skipped:', rewriteErr.message);
+    }
+  }
+
+  setCached(cacheKey, cards);
+  return cards;
+}
+
+// ===================================================================
+// 2. IMPORTANT TOPIC IDENTIFICATION & CONCEPT SUMMARIZATION
+// ===================================================================
+const TOPICS_SCHEMA = {
+  type: 'ARRAY',
+  items: {
+    type: 'OBJECT',
+    properties: {
+      topic: { type: 'STRING' },
+      summary: { type: 'STRING' }
+    },
+    required: ['topic', 'summary']
+  }
+};
+
+export async function identifyImportantTopics({ text, title = 'Study Notes' }) {
+  assertReadableInput(text, 'uploaded document');
+  const contextText = selectRelevantContext(text, { maxChars: 14000 });
+
+  const cacheKey = makeCacheKey('topics', { title, contextText });
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const systemInstruction = `You are a curriculum analyst. Read the uploaded study document and identify 4 to 8 distinct, high-priority topics or core concepts taught in it. For each topic, provide a concise 1-sentence conceptual summary in your own words.`;
+
+  const prompt = `Document Title: ${title}
+
+Study Material:
+"""
+${contextText}
+"""
+
+Identify the most important distinct topics covered in this document so a student can choose any topic for a focused explanation.`;
+
+  const rawTopics = await callGemini({
+    systemInstruction,
+    prompt,
+    responseSchema: TOPICS_SCHEMA,
+    temperature: 0.3,
+    maxOutputTokens: 2048
+  });
+
+  if (!Array.isArray(rawTopics)) {
+    throw new Error('Gemini returned an invalid topic list.');
+  }
+
+  const topics = [];
+  for (const t of rawTopics) {
+    if (!t || typeof t !== 'object') continue;
+    const topic = String(t.topic || '').trim();
+    const summary = String(t.summary || '').trim();
+    if (topic.length < 3 || summary.length < 10) continue;
+    if (topics.some(existing => normalizeForComparison(existing.topic) === normalizeForComparison(topic))) {
+      continue;
+    }
+    topics.push({ topic, summary });
+    if (topics.length >= 8) break;
+  }
+
+  if (topics.length === 0) {
+    throw new Error('Could not identify key topics from this document.');
+  }
+
+  setCached(cacheKey, topics);
+  return topics;
+}
+
+// ===================================================================
+// 3. TOPIC & DOCUMENT EXPLANATION GENERATION
+// ===================================================================
+const STYLE_GUIDES = {
+  eli5: 'Explain Like I am 5 (ELI5): break complex mechanisms into simple everyday analogies, plain conversational language, and intuitive cause-and-effect steps.',
+  summary: 'Executive Concept Summary: synthesize the core thesis, main pillars, and conceptual relationships into crisp structured takeaways.',
+  cheat: 'Exam Revision Cheat Sheet: highlight high-yield definitions (in clear own words), key distinctions, common exam traps, and memorable mental rules.',
+  detailed: 'Detailed Teacher Breakdown: walk systematically through sub-concepts, mechanisms, technical terminology definitions, and practical examples.'
+};
+
+export async function generateExplanation({ text, title = 'Study Notes', language = 'en', style = 'eli5', topic = '' }) {
+  assertReadableInput(text, 'uploaded document');
+
+  const cleanTopic = (topic || '').trim();
+  const isUrdu = (language === 'ur');
+  const styleGuide = STYLE_GUIDES[style] || STYLE_GUIDES.eli5;
+  const contextText = selectRelevantContext(text, { topic: cleanTopic, maxChars: 14000 });
+
+  const cacheKey = makeCacheKey('explain', { title, language, style, topic: cleanTopic, contextText });
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const langDirective = isUrdu
+    ? 'Roman Urdu (Urdu written strictly in the English Latin alphabet, e.g., "Cloud computing ka matlab yeh hai ke aap internet ke zariye servers aur storage use karte hain..."). STRICT RULE: Never use Arabic, Persian, or Nastaliq script. Keep all technical and scientific terms in standard English spellings.'
+    : 'clear, student-friendly English';
+
+  const topicDirective = cleanTopic
+    ? `FOCUSED TOPIC: "${cleanTopic}". Adapt your entire explanation specifically to this topic using the relevant parts of the study material. Do NOT summarize unrelated parts of the document.`
+    : `SCOPE: Synthesize and explain the core concepts of "${title}" cohesively.`;
+
+  const systemInstruction = `You are a patient, insightful teacher helping a student genuinely understand their study notes.
+
+Teaching Requirements:
+1. Language: Write strictly in ${langDirective}, formatted Left-to-Right (LTR).
+2. Style: ${styleGuide}
+3. ${topicDirective}
+4. Understand the source material deeply and explain ideas in fresh, approachable, teacher-like language — NEVER paste raw paragraphs copied from the PDF.
+5. Break complicated ideas into small, logical parts with headings.
+6. Clearly explain technical terminology when it appears, and include simple, concrete examples grounded in the material.
+7. Maintain 100% factual accuracy to the PDF without inventing unsupported claims or repeating points needlessly.
+8. Output ONLY clean semantic HTML using <h2>, <h3>, <p>, <ul>, <li>, and <strong> tags (no markdown fences, no <html>/<body> wrapper).`;
+
+  const prompt = `Document Title: ${title}
+${cleanTopic ? `Selected Topic to Explain: ${cleanTopic}` : 'Request: Full Conceptual Explanation'}
+Teaching Style: ${style}
+
+Relevant Source Material:
+"""
+${contextText}
+"""
+
+Write a clear, structured, student-friendly HTML explanation now.`;
+
+  const rawAi = await callGemini({
+    systemInstruction,
+    prompt,
+    expectJson: false,
+    temperature: 0.45,
+    maxOutputTokens: 4096
+  });
+
+  const cleanHtml = rawAi
+    .replace(/```html/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  // Strip HTML tags to validate meaningful prose content
+  const plainText = cleanHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (plainText.length < 80) {
+    throw new Error('Gemini returned an incomplete explanation. Please try again.');
+  }
+
+  if (isCopiedFromSource(plainText.slice(0, 350), contextText)) {
+    throw new Error('AI response closely mirrored raw source text instead of synthesizing an explanation. Please retry.');
+  }
+
+  setCached(cacheKey, cleanHtml);
+  return cleanHtml;
+}
+
+// ===================================================================
+// 4. TOPIC-RELEVANT DOCUMENT Q&A
+// ===================================================================
+export async function answerDocumentQuestion({ question, documentText, language = 'en' }) {
+  assertReadableInput(documentText, 'uploaded document');
+  const cleanQuestion = (question || '').trim();
+  if (!cleanQuestion) {
+    throw new Error('Please enter a question about your document.');
+  }
+
+  const isUrdu = (language === 'ur');
+  const contextText = selectRelevantContext(documentText, { query: cleanQuestion, maxChars: 12000 });
+
+  const cacheKey = makeCacheKey('ask', { question: cleanQuestion, language, contextText });
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const langDirective = isUrdu
+    ? 'Roman Urdu (Urdu written strictly in the English Latin alphabet; keep technical terms in English; NEVER use Arabic/Nastaliq script)'
+    : 'clear, student-friendly English';
+
+  const systemInstruction = `You are a knowledgeable, supportive tutor answering a student's question from their uploaded study material.
+Rules:
+1. Answer in ${langDirective}.
+2. Explain the concept clearly in your own words (with a short example if helpful) instead of quoting raw lines verbatim.
+3. Base your answer strictly on the provided source material. If the material does not cover the asked topic, state that clearly and honestly instead of guessing.
+4. Keep your answer focused, accurate, and concise (under 180 words).`;
+
+  const prompt = `Relevant Study Material:
+"""
+${contextText}
+"""
+
+Student Question: "${cleanQuestion}"
+
+Provide a clear educational answer in ${langDirective}:`;
+
+  const answer = (await callGemini({
+    systemInstruction,
+    prompt,
+    expectJson: false,
+    temperature: 0.35,
+    maxOutputTokens: 1024
+  })).trim();
+
+  if (answer.length < 15) {
+    throw new Error('Gemini returned an empty answer. Please try again.');
+  }
+
+  setCached(cacheKey, answer);
+  return answer;
+}
+
+// ===================================================================
+// 5. DYNAMIC MCQ QUIZ GENERATION
+// ===================================================================
+const MCQ_SCHEMA = {
+  type: 'ARRAY',
+  items: {
+    type: 'OBJECT',
+    properties: {
+      question: { type: 'STRING' },
+      options: {
+        type: 'ARRAY',
+        items: { type: 'STRING' }
+      },
+      correct_index: { type: 'INTEGER' },
+      hint: { type: 'STRING' }
+    },
+    required: ['question', 'options', 'correct_index', 'hint']
+  }
+};
+
+export async function generateMCQs({ text, count = 5, difficulty = 'medium' }) {
+  assertReadableInput(text, 'study material');
+  const requestedCount = Math.max(1, Math.min(20, parseInt(count, 10) || 5));
+  const contextText = selectRelevantContext(text, { maxChars: 14000 });
+
+  const cacheKey = makeCacheKey('quiz', { count: requestedCount, difficulty, contextText });
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const systemInstruction = `You are an expert university examiner. From the provided study material, create exactly ${requestedCount} original multiple-choice questions at "${difficulty}" difficulty.
+Rules:
+1. Test conceptual understanding, reasoning, definitions in context, and application — NOT fill-in-the-blank copied sentences.
+2. Each question MUST have exactly 4 plausible, distinct options and 1 unambiguously correct answer (correct_index 0-3).
+3. Ground every question strictly in the provided material. No duplicate questions.
+4. Include a helpful 1-sentence hint.`;
+
+  const prompt = `Study Material:
+"""
+${contextText}
+"""
+
+Generate ${requestedCount} diverse conceptual MCQs:`;
+
+  const rawMcqs = await callGemini({
+    systemInstruction,
+    prompt,
+    responseSchema: MCQ_SCHEMA,
+    temperature: 0.4,
+    maxOutputTokens: 4096
+  });
+
+  if (!Array.isArray(rawMcqs)) {
+    throw new Error('Gemini returned invalid quiz data.');
+  }
+
+  const validMcqs = [];
+  for (const item of rawMcqs) {
+    if (!item || typeof item !== 'object') continue;
+    const question = String(item.question || '').trim();
+    const options = Array.isArray(item.options) ? item.options.map(o => String(o || '').trim()).filter(Boolean) : [];
+    const correctIndex = Number.isInteger(item.correct_index) ? item.correct_index : parseInt(item.correct_index, 10);
+    const hint = String(item.hint || '').trim() || 'Review the core principle in your notes.';
+
+    if (question.length < 10 || options.length !== 4 || isNaN(correctIndex) || correctIndex < 0 || correctIndex > 3) {
+      continue;
+    }
+    if (validMcqs.some(existing => jaccardSimilarity(existing.question, question) >= 0.72)) {
+      continue;
+    }
+
+    validMcqs.push({
+      question,
+      options,
+      correct_index: correctIndex,
+      hint
+    });
+    if (validMcqs.length >= requestedCount) break;
+  }
+
+  if (validMcqs.length === 0) {
+    throw new Error('Gemini could not generate valid MCQs from this document.');
+  }
+
+  setCached(cacheKey, validMcqs);
+  return validMcqs;
+}
+
+// ===================================================================
+// 6. REMEDIAL "EXPLAIN WHY" FOR MISSED MCQs
+// ===================================================================
+const EXPLAIN_WHY_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    why_correct: { type: 'STRING' },
+    why_incorrect: { type: 'STRING' },
+    memory_rule: { type: 'STRING' }
+  },
+  required: ['why_correct', 'why_incorrect', 'memory_rule']
+};
+
+export async function explainMissedMCQ({ question, options = [], correctIndex = 0, selectedIndex = 0, contextText = '' }) {
+  const correctOption = options[correctIndex] || 'Correct Option';
+  const selectedOption = options[selectedIndex] || 'Selected Choice';
+
+  const systemInstruction = `You are a supportive academic tutor diagnosing why a student missed an exam question. Explain clearly why the right option works, why the chosen option is misleading, and provide a memorable 1-sentence takeaway.`;
 
   const prompt = `Question: "${question}"
 Options: ${JSON.stringify(options)}
 Correct Answer: "${correctOption}"
-Student's Chosen Wrong Answer: "${selectedOption}"
-${contextText ? `Source Context: ${contextText.slice(0, 3000)}` : ''}
+Student's Choice: "${selectedOption}"
+${contextText ? `Relevant Study Context:\n${selectRelevantContext(contextText, { query: question, maxChars: 4000 })}` : ''}`;
 
-Provide your explanation in JSON format:
-{
-  "why_correct": "Clear factual explanation why the correct answer is true.",
-  "why_incorrect": "Diagnostic explaining the trap or common pitfall of the student's selected answer.",
-  "memory_rule": "A catchy 1-sentence mnemonic or rule to never miss this concept again."
-}`;
+  const result = await callGemini({
+    systemInstruction,
+    prompt,
+    responseSchema: EXPLAIN_WHY_SCHEMA,
+    temperature: 0.35,
+    maxOutputTokens: 1024
+  });
 
-  try {
-    return await callGemini({ systemInstruction, prompt, responseSchema: true });
-  } catch (err) {
-    return {
-      why_correct: `${correctOption} is factually correct because it directly addresses the core biological or conceptual principle outlined in the text.`,
-      why_incorrect: `You selected "${selectedOption}". This is a common distractor that confuses a secondary process with the primary function.`,
-      memory_rule: "Always associate the primary mechanism with its energy output rather than intermediate transit stages."
-    };
+  if (!result || !result.why_correct || !result.why_incorrect) {
+    throw new Error('Gemini returned an incomplete remedial explanation.');
   }
+
+  return {
+    why_correct: String(result.why_correct).trim(),
+    why_incorrect: String(result.why_incorrect).trim(),
+    memory_rule: String(result.memory_rule || 'Focus on the core cause-and-effect relationship.').trim()
+  };
 }
 
-/**
- * AI Semantic Answer Grader for Active Recall Flashcards
- */
+// ===================================================================
+// 7. ACTIVE RECALL SEMANTIC ANSWER GRADING
+// ===================================================================
+const GRADE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    grade: { type: 'STRING' },
+    score_percentage: { type: 'INTEGER' },
+    sm2_quality: { type: 'INTEGER' },
+    feedback: { type: 'STRING' }
+  },
+  required: ['grade', 'score_percentage', 'sm2_quality', 'feedback']
+};
+
 export async function gradeActiveRecallAnswer({ question, expectedAnswer, studentAnswer }) {
-  const systemInstruction = `You are an objective academic examiner. Evaluate whether the student's typed response demonstrates correct conceptual understanding of the answer, regardless of exact phrasing, synonyms, or minor spelling errors.`;
+  const cleanStudent = (studentAnswer || '').trim();
+  if (!cleanStudent) {
+    throw new Error('Student answer is empty.');
+  }
+
+  // Immediate guard for meaningless gibberish or single-character answers
+  if (cleanStudent.length < 3) {
+    return {
+      grade: 'incorrect',
+      score_percentage: 0,
+      sm2_quality: 1,
+      feedback: 'Your answer is too short to show understanding. Review the model answer and try recalling the full concept.'
+    };
+  }
+
+  const systemInstruction = `You are a fair, strict active-recall grader. Compare the student's typed answer against the question and model answer for genuine conceptual understanding.
+Rules:
+1. Accept valid paraphrases, synonyms, and minor typos when the meaning is right.
+2. Mark random words, off-topic guesses, or vague filler as "incorrect" with low score (0-25%) and sm2_quality 1.
+3. "grade" MUST be one of: "correct", "partially_correct", or "incorrect".
+4. "score_percentage" must be 0-100.
+5. "sm2_quality" must be an integer: 1 (Again/Incorrect), 3 (Hard/Partial), 4 (Good/Correct), or 5 (Easy/Spot-on).
+6. Give concise, constructive 1-2 sentence feedback explaining what was accurate or missing.`;
 
   const prompt = `Question: "${question}"
 Model Answer: "${expectedAnswer}"
-Student's Typed Answer: "${studentAnswer}"
+Student Typed Answer: "${cleanStudent}"`;
 
-Evaluate in JSON format:
-{
-  "grade": "correct" | "partially_correct" | "incorrect",
-  "score_percentage": 90,
-  "sm2_quality": 4, // 0 to 5 for SM-2
-  "feedback": "Constructive 1-2 sentence feedback explaining what was accurate and what was missing."
-}`;
+  const result = await callGemini({
+    systemInstruction,
+    prompt,
+    responseSchema: GRADE_SCHEMA,
+    temperature: 0.2,
+    maxOutputTokens: 512
+  });
 
-  try {
-    return await callGemini({ systemInstruction, prompt, responseSchema: true });
-  } catch (err) {
-    const isClose = studentAnswer && studentAnswer.length > 5;
-    return {
-      grade: isClose ? 'correct' : 'partially_correct',
-      score_percentage: isClose ? 85 : 60,
-      sm2_quality: isClose ? 4 : 3,
-      feedback: "Good recall! You grasped the core conceptual meaning with valid terminology."
-    };
+  const allowedGrades = new Set(['correct', 'partially_correct', 'incorrect']);
+  const grade = allowedGrades.has(result?.grade) ? result.grade : 'incorrect';
+  const score = Math.max(0, Math.min(100, parseInt(result?.score_percentage, 10) || 0));
+  const sm2Quality = Math.max(1, Math.min(5, parseInt(result?.sm2_quality, 10) || (grade === 'correct' ? 4 : grade === 'partially_correct' ? 3 : 1)));
+  const feedback = String(result?.feedback || '').trim();
+
+  if (!feedback) {
+    throw new Error('Gemini returned incomplete grading feedback.');
   }
+
+  return {
+    grade,
+    score_percentage: score,
+    sm2_quality: sm2Quality,
+    feedback
+  };
 }
 
 export default {
   calculateSM2,
+  generateFlashcards,
+  identifyImportantTopics,
+  generateExplanation,
+  answerDocumentQuestion,
   generateMCQs,
   explainMissedMCQ,
   gradeActiveRecallAnswer

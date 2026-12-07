@@ -10,10 +10,12 @@
 
   // Dynamically populated from user's uploaded documents in Supabase
   let DOCUMENTS = {};
+  const TOPIC_CACHE = {}; // docId -> [{ topic, summary }]
 
   // State
   const state = {
     selectedDocKey: null,
+    selectedTopic: '',
     selectedLanguage: 'en',
     selectedStyle: 'eli5',
     isExplaining: false,
@@ -26,6 +28,7 @@
 
   function initElements() {
     el.docSelect = document.getElementById('document-source-select');
+    el.topicSelect = document.getElementById('topic-select');
     el.langSelect = document.getElementById('language-select');
     el.styleSelect = document.getElementById('style-select');
     el.btnUpdateExplanation = document.getElementById('btn-re-explain');
@@ -84,15 +87,88 @@
         el.docSelect.value = state.selectedDocKey;
       }
     }
+
+    await loadDocumentTopics(state.selectedDocKey);
+  }
+
+  function getActiveDoc() {
+    return state.selectedDocKey ? DOCUMENTS[state.selectedDocKey] : null;
   }
 
   /**
-   * Fetch and render multi-language explanation from backend API
+   * Populate Topic Focus dropdown using Gemini topic identification (cached per doc)
+   */
+  async function loadDocumentTopics(docKey) {
+    if (!el.topicSelect) return;
+    const doc = docKey ? DOCUMENTS[docKey] : null;
+    if (!doc || !doc.text || doc.text.trim().length < 40) {
+      el.topicSelect.innerHTML = '<option value="">All Topics (Full Overview)</option>';
+      state.selectedTopic = '';
+      return;
+    }
+
+    if (TOPIC_CACHE[docKey]) {
+      renderTopicOptions(TOPIC_CACHE[docKey]);
+      return;
+    }
+
+    el.topicSelect.innerHTML = '<option value="">All Topics (Detecting key topics...)</option>';
+    try {
+      const res = await fetch('/api/reader/topics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: doc.text, title: doc.title })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && Array.isArray(data.topics)) {
+        TOPIC_CACHE[docKey] = data.topics;
+        if (state.selectedDocKey === docKey) {
+          renderTopicOptions(data.topics);
+        }
+        return;
+      }
+    } catch (err) {
+      console.warn('Could not load document topics:', err);
+    }
+
+    el.topicSelect.innerHTML = '<option value="">All Topics (Full Overview)</option>';
+    state.selectedTopic = '';
+  }
+
+  function renderTopicOptions(topics) {
+    if (!el.topicSelect) return;
+    const optionsHtml = ['<option value="">All Topics (Full Overview)</option>'];
+    topics.forEach(t => {
+      const safeTopic = t.topic.replace(/"/g, '&quot;');
+      optionsHtml.push(`<option value="${safeTopic}" title="${(t.summary || '').replace(/"/g, '&quot;')}">${t.topic}</option>`);
+    });
+    el.topicSelect.innerHTML = optionsHtml.join('');
+    state.selectedTopic = '';
+  }
+
+  function renderExplanationError(errorMessage) {
+    el.contentArea.innerHTML = `
+      <div style="text-align: center; padding: 2.5rem 1.5rem; background: rgba(239, 68, 68, 0.08); border: 1.5px solid rgba(239, 68, 68, 0.35); border-radius: var(--radius-lg);">
+        <span style="font-size: 2.5rem; display: block; margin-bottom: 0.75rem;">⚠️</span>
+        <h3 style="color: #ef4444; margin-bottom: 0.5rem;">AI Explanation Unavailable</h3>
+        <p style="color: var(--text-secondary); max-width: 520px; margin: 0 auto 1.25rem;">
+          ${errorMessage}
+        </p>
+        <button type="button" id="btn-retry-explain" class="btn btn-primary btn-sm">
+          <span>Retry AI Explanation ✨</span>
+        </button>
+      </div>
+    `;
+    document.getElementById('btn-retry-explain')?.addEventListener('click', updateExplanation);
+  }
+
+  /**
+   * Fetch and render multi-language explanation from backend Gemini AI API
    */
   async function updateExplanation() {
     if (state.isExplaining) return;
 
-    const doc = state.selectedDocKey ? DOCUMENTS[state.selectedDocKey] : null;
+    const doc = getActiveDoc();
     if (!doc) {
       if (el.docTitleBadge) el.docTitleBadge.textContent = 'No Document Uploaded';
       if (el.contentArea) {
@@ -113,12 +189,14 @@
     state.isExplaining = true;
     const lang = el.langSelect ? el.langSelect.value : state.selectedLanguage;
     const style = el.styleSelect ? el.styleSelect.value : state.selectedStyle;
+    const topic = el.topicSelect ? el.topicSelect.value : state.selectedTopic;
 
     state.selectedLanguage = lang;
     state.selectedStyle = style;
+    state.selectedTopic = topic;
 
     // Update Badges
-    if (el.docTitleBadge) el.docTitleBadge.textContent = doc.title;
+    if (el.docTitleBadge) el.docTitleBadge.textContent = topic ? `${doc.title} · ${topic}` : doc.title;
     if (el.readingModeBadge) {
       const styleName = el.styleSelect.options[el.styleSelect.selectedIndex]?.text || style;
       el.readingModeBadge.textContent = styleName.split('(')[0].trim();
@@ -139,39 +217,42 @@
       </div>
     `;
 
+    let errorMsg = '';
     try {
       const response = await fetch('/api/reader/explain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: doc.text,
+          title: doc.title,
           language: lang,
-          style: style
+          style: style,
+          topic: topic
         })
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success && data.htmlContent) {
-          renderExplanationContent(data.htmlContent, lang);
-          finishExplanation();
-          return;
-        }
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.success && data.htmlContent) {
+        renderExplanationContent(data.htmlContent, lang);
+        finishExplanation(true);
+        return;
       }
+      errorMsg = data.error || `AI explanation failed (HTTP ${response.status}).`;
     } catch (err) {
-      console.warn('API /api/reader/explain unreachable, using built-in high-yield multilingual engine.', err);
+      console.warn('API /api/reader/explain error:', err);
+      errorMsg = 'Could not reach the Flashiora AI server. Please check your connection and try again.';
     }
 
-    // High quality local fallback generator if offline
-    const localContent = generateLocalExplanation(doc, lang, style);
-    renderExplanationContent(localContent, lang);
-    finishExplanation();
+    renderExplanationError(errorMsg);
+    finishExplanation(false);
   }
 
-  function finishExplanation() {
+  function finishExplanation(succeeded = true) {
     state.isExplaining = false;
     el.btnUpdateExplanation.disabled = false;
     el.btnUpdateExplanation.innerHTML = '<span>Update Explanation</span><span>✨</span>';
+
+    if (!succeeded) return;
 
     // Log study activity in streak tracker
     if (window.FlashioraTracker && typeof window.FlashioraTracker.logActivity === 'function') {
@@ -201,42 +282,6 @@
   }
 
   /**
-   * Local Document-Based Multilingual Engine (Offline Fallback for English & Roman Urdu)
-   */
-  function generateLocalExplanation(doc, lang, style) {
-    const isUrdu = (lang === 'ur');
-    const raw = (doc?.text || '').replace(/\s+/g, ' ').trim();
-    const sentences = raw
-      .split(/(?<=[.!?])\s+/)
-      .map(s => s.trim())
-      .filter(s => s.length >= 25 && /[a-zA-Z]{3,}/.test(s));
-
-    if (sentences.length === 0) {
-      return isUrdu
-        ? `<h2>${doc?.title || 'Document'} — Text Extract Nahi Hua 📄</h2><p>Is file mein readable text nahi mila. Meharbani farma kar Dashboard par text-based PDF dobara upload karein.</p>`
-        : `<h2>${doc?.title || 'Document'} — No Readable Text Found 📄</h2><p>No readable text was saved for this file. Please re-upload your PDF on the Dashboard so it can be explained.</p>`;
-    }
-
-    const intro = sentences.slice(0, 2).join(' ');
-    const bullets = sentences.slice(2, 8).map(s => `<li>${s}</li>`).join('');
-
-    if (isUrdu) {
-      return `
-        <h2>${doc.title} — Khulasa (Roman Urdu) 📖</h2>
-        <p><strong>Bunyadi Overview:</strong> ${intro}</p>
-        ${bullets ? `<h3>Ahem Points (Aapki File Se):</h3><ul>${bullets}</ul>` : ''}
-      `;
-    }
-
-    const styleTitle = style === 'cheat' ? 'Exam Cheat Sheet' : style === 'summary' ? 'Executive Summary' : style === 'detailed' ? 'Detailed Breakdown' : 'Simple Explanation (ELI5)';
-    return `
-      <h2>${doc.title} — ${styleTitle} 📖</h2>
-      <p><strong>Core Overview:</strong> ${intro}</p>
-      ${bullets ? `<h3>Key Takeaways from Your Document:</h3><ul>${bullets}</ul>` : ''}
-    `;
-  }
-
-  /**
    * Interactive Document Q&A Chat Handler
    */
   async function handleAskQuestion(questionText) {
@@ -260,7 +305,7 @@
     el.chatMessages.appendChild(typingBubble);
     el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
 
-    const doc = state.selectedDocKey ? DOCUMENTS[state.selectedDocKey] : null;
+    const doc = getActiveDoc();
     if (!doc) {
       typingBubble.remove();
       const emptyBubble = document.createElement('div');
@@ -270,7 +315,9 @@
       state.isAsking = false;
       return;
     }
+
     let aiAnswer = '';
+    let errorText = '';
 
     try {
       const res = await fetch('/api/reader/ask', {
@@ -283,47 +330,28 @@
         })
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.answer) {
-          aiAnswer = data.answer;
-        }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.answer) {
+        aiAnswer = data.answer;
+      } else {
+        errorText = data.error || `AI tutor error (HTTP ${res.status}).`;
       }
     } catch (err) {
-      console.warn('API /api/reader/ask unreachable, using context-aware response.', err);
+      console.warn('API /api/reader/ask error:', err);
+      errorText = 'Could not reach the Flashiora AI server. Please check your connection and try again.';
     }
 
-    // Context-aware fallback if offline
-    if (!aiAnswer) {
-      const q = questionText.toLowerCase();
-      if (q.includes('atp') || q.includes('energy') || q.includes('mitochondria')) {
-        aiAnswer = state.selectedLanguage === 'ur'
-          ? 'Mitochondria cell ka powerhouse kehlata hai jo oxygen aur glucose ki madad se ATP energy banata hai. ATP cell ki primary currency hai jo tamam biological functions chalati hai.'
-          : 'Mitochondria acts as the cell powerhouse. It harnesses the electrochemical proton gradient across its inner membrane to drive ATP synthase, producing ATP energy for cellular functions.';
-      } else if (q.includes('glycolysis') || q.includes('cytoplasm') || q.includes('stage')) {
-        aiAnswer = state.selectedLanguage === 'ur'
-          ? 'Glycolysis pehla initial stage hai jo mitochondria ke bahir cytoplasm mein hota hai aur baghair oxygen ke net 2 ATP aur 2 NADH molecules banata hai.'
-          : 'Glycolysis is the anaerobic initial breakdown of glucose in the cytosol, yielding 2 pyruvate, 2 net ATP, and 2 NADH before mitochondrial entry.';
-      } else if (q.includes('trap') || q.includes('exam')) {
-        aiAnswer = state.selectedLanguage === 'ur'
-          ? 'Exam Trap: Hamesha yaad rakhein ke Oxygen terminal electron acceptor hai. Agar oxygen na ho to ETC ruk jata hai aur cell Lactic Acid Fermentation shuru karta hai!'
-          : 'Exam Trap: Always remember that oxygen is the terminal electron acceptor. Without oxygen, oxidative phosphorylation halts completely!';
-      } else {
-        aiAnswer = state.selectedLanguage === 'ur'
-          ? `Aapke study notes ke mutabiq, "${questionText}" ka taluq cell ki bioenergetics aur metabolic pathways se hai jo exam ke point of view se bohot high-yield hai.`
-          : `Based on your lecture notes, "${questionText}" relates directly to how the cell regulates enzymatic pathways and metabolic substrates to optimize learning retention.`;
-      }
-    }
-
-    // 3. Replace Typing Indicator with Response
+    // 3. Replace Typing Indicator with AI Response or Real Error
     document.getElementById('ai-typing-indicator')?.remove();
-    appendChatBubble('ai', aiAnswer);
-    state.isAsking = false;
-
-    // Log activity
-    if (window.FlashioraTracker && typeof window.FlashioraTracker.logActivity === 'function') {
-      window.FlashioraTracker.logActivity('reader_qa');
+    if (aiAnswer) {
+      appendChatBubble('ai', aiAnswer);
+      if (window.FlashioraTracker && typeof window.FlashioraTracker.logActivity === 'function') {
+        window.FlashioraTracker.logActivity('reader_qa');
+      }
+    } else {
+      appendChatBubble('ai', `⚠️ ${errorText}`);
     }
+    state.isAsking = false;
   }
 
   function appendChatBubble(sender, text) {
@@ -384,11 +412,11 @@
   async function saveExplanationToCloud() {
     if (!window.FlashioraAuth?.requireAuth('save explanations to your Supabase Cloud account')) return;
 
-    const doc = DOCUMENTS[state.selectedDocKey] || DOCUMENTS['lecture3_cells'];
+    const doc = getActiveDoc();
     const html = el.contentArea.innerHTML;
 
-    if (!html || html.includes('skeleton-line')) {
-      alert('Please generate an explanation before saving.');
+    if (!doc || !html || html.includes('skeleton-line') || html.includes('AI Explanation Unavailable')) {
+      alert('Please generate a valid AI explanation before saving.');
       return;
     }
 
@@ -542,8 +570,15 @@
     el.btnUpdateExplanation?.addEventListener('click', updateExplanation);
 
     // Document Selector
-    el.docSelect?.addEventListener('change', (e) => {
+    el.docSelect?.addEventListener('change', async (e) => {
       state.selectedDocKey = e.target.value;
+      await loadDocumentTopics(state.selectedDocKey);
+      updateExplanation();
+    });
+
+    // Topic Focus Selector
+    el.topicSelect?.addEventListener('change', (e) => {
+      state.selectedTopic = e.target.value;
       updateExplanation();
     });
 

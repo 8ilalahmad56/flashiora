@@ -204,11 +204,15 @@
   /**
    * Fetch generated questions from backend API using the user's uploaded document
    */
+  let lastQuizFetchError = '';
+
   async function fetchQuestions(topicKey, count) {
+    lastQuizFetchError = '';
     const uploadedDoc = userUploadedDocs[topicKey];
     const textToProcess = uploadedDoc ? uploadedDoc.text : '';
 
     if (!textToProcess) {
+      lastQuizFetchError = 'No readable document text found.';
       return [];
     }
 
@@ -223,21 +227,21 @@
         })
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.questions) && data.questions.length > 0) {
-          // Normalize options and indices
-          return data.questions.map(q => ({
-            question: q.question,
-            options: q.options,
-            correctIndex: q.correct_index !== undefined ? q.correct_index : 0,
-            hint: q.hint || "Review core concepts from your uploaded notes.",
-            explanation: null // will be fetched on demand via /api/quiz/explain
-          }));
-        }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && Array.isArray(data.questions) && data.questions.length > 0) {
+        // Normalize options and indices
+        return data.questions.map(q => ({
+          question: q.question,
+          options: q.options,
+          correctIndex: q.correct_index !== undefined ? q.correct_index : 0,
+          hint: q.hint || "Review core concepts from your uploaded notes.",
+          explanation: null // will be fetched on demand via /api/quiz/explain
+        }));
       }
+      lastQuizFetchError = data.error || `Server returned HTTP ${res.status}`;
     } catch (err) {
       console.warn('Backend API /api/quiz/generate unavailable:', err);
+      lastQuizFetchError = 'Could not reach the Flashiora AI server.';
     }
 
     return [];
@@ -268,7 +272,7 @@
       state.isGenerating = false;
       el.btnStartQuiz.disabled = false;
       el.btnStartQuiz.innerHTML = '<span>Generate &amp; Start Quiz</span><span>🚀</span>';
-      alert('Could not generate quiz questions right now. Please check your connection and try again.');
+      alert(`⚠️ Could not generate quiz questions with Gemini AI:\n${lastQuizFetchError || 'Please check your connection and try again.'}`);
       return;
     }
     state.currentQIndex = 0;
@@ -684,10 +688,12 @@
     el.explainModal.setAttribute('data-active-q', idx);
 
     let explanation = q.explanation;
+    let errorMsg = '';
 
     // Fetch from backend API if not already cached
     if (!explanation) {
       try {
+        const activeDoc = el.topicSelect?.value ? userUploadedDocs[el.topicSelect.value] : null;
         const res = await fetch('/api/quiz/explain', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -695,31 +701,29 @@
             question: q.question,
             options: q.options,
             correctIndex: q.correctIndex,
-            selectedIndex: userChoice !== undefined ? userChoice : 0
+            selectedIndex: userChoice !== undefined ? userChoice : 0,
+            contextText: activeDoc ? activeDoc.text : ''
           })
         });
 
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success && data.data) {
-            explanation = data.data;
-            q.explanation = explanation; // cache on object
-          }
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && data.data) {
+          explanation = data.data;
+          q.explanation = explanation; // cache on object
+        } else {
+          errorMsg = data.error || `AI service returned HTTP ${res.status}`;
         }
       } catch (err) {
-        console.warn('API /api/quiz/explain unreachable, using default diagnostic.', err);
+        console.warn('API /api/quiz/explain unreachable:', err);
+        errorMsg = 'Could not reach the Flashiora AI server. Please check your connection and try again.';
       }
     }
 
-    // Fallback if network was offline
     if (!explanation) {
-      const correctText = q.options[q.correctIndex];
-      const selectedText = userChoice !== undefined ? q.options[userChoice] : "None";
-      explanation = {
-        why_correct: `"${correctText}" is scientifically accurate because it describes the primary functional mechanism defined in the core literature.`,
-        why_incorrect: `You selected "${selectedText}". This is a classic distractor that confuses a secondary component or precursor with the primary functional agent.`,
-        memory_rule: `Always connect the primary mechanism directly to its target outcome rather than intermediary steps.`
-      };
+      el.modalCorrectReason.textContent = `⚠️ AI diagnostic unavailable: ${errorMsg}`;
+      el.modalWrongReason.textContent = 'Please close and try clicking Explain Why again.';
+      el.modalMemoryTip.textContent = 'AI explanation could not be loaded.';
+      return;
     }
 
     // Populate Modal
