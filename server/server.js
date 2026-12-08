@@ -63,6 +63,7 @@ const envConfig = loadEnv();
 const PORT = process.env.PORT || envConfig.PORT || 5000;
 const SUPABASE_URL = process.env.SUPABASE_URL || envConfig.SUPABASE_URL || '';
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || envConfig.SUPABASE_ANON_KEY || '';
+const UPSTREAM_BACKEND_URL = (process.env.UPSTREAM_BACKEND_URL || envConfig.UPSTREAM_BACKEND_URL || 'https://flashiora-backend.onrender.com').replace(/\/+$/, '');
 
 // MIME Types Map
 const MIME_TYPES = {
@@ -238,19 +239,85 @@ const server = http.createServer(async (req, res) => {
   // API ROUTES
   // ==========================================
 
+  // Helper: Proxy API requests to upstream backend (Render) when GEMINI_API_KEY is not configured locally (e.g. Vercel preview)
+  function shouldProxyToUpstream(targetPath) {
+    if (req.headers['x-flashiora-proxy'] === '1') return false;
+    try {
+      const upstreamHost = new URL(UPSTREAM_BACKEND_URL).host;
+      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+      if (reqHost && reqHost === upstreamHost) return false;
+    } catch {}
+
+    const aiOrStatefulPaths = [
+      '/api/upload',
+      '/api/quiz/',
+      '/api/flashcards/',
+      '/api/reader/',
+      '/api/battle/'
+    ];
+    const isAiOrStateful = aiOrStatefulPaths.some(prefix => targetPath.startsWith(prefix));
+    if (!isGeminiConfigured() && isAiOrStateful) return true;
+    if (process.env.VERCEL && targetPath.startsWith('/api/battle/')) return true;
+    return false;
+  }
+
+  async function proxyApiRequest() {
+    const targetUrl = `${UPSTREAM_BACKEND_URL}${parsedUrl.pathname}${parsedUrl.search}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+
+    try {
+      const headers = { 'x-flashiora-proxy': '1' };
+      if (req.headers['content-type']) headers['content-type'] = req.headers['content-type'];
+      if (req.headers['authorization']) headers['authorization'] = req.headers['authorization'];
+      if (req.headers['x-file-name']) headers['x-file-name'] = req.headers['x-file-name'];
+
+      let body = undefined;
+      if (!['GET', 'HEAD'].includes(req.method)) {
+        body = await parseRawBuffer(req);
+      }
+
+      const upstreamRes = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      const respBuf = Buffer.from(await upstreamRes.arrayBuffer());
+      const contentType = upstreamRes.headers.get('content-type') || 'application/json; charset=utf-8';
+      res.writeHead(upstreamRes.status, { 'Content-Type': contentType });
+      res.end(respBuf);
+    } catch (proxyErr) {
+      clearTimeout(timer);
+      sendJson(502, {
+        success: false,
+        code: 'PROXY_ERROR',
+        error: `Could not reach Flashiora AI backend (${UPSTREAM_BACKEND_URL}): ${proxyErr.message}`
+      });
+    }
+  }
+
   // 1. Health check
   if (pathname === '/api/health' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       status: 'online',
       service: 'Flashiora Backend API',
-      version: '1.2.0',
+      version: '1.2.1',
       timestamp: new Date().toISOString(),
       configured: {
         geminiApiKey: isGeminiConfigured(),
-        supabase: Boolean(SUPABASE_URL && !SUPABASE_URL.includes('your-project-id'))
+        supabase: Boolean(SUPABASE_URL && !SUPABASE_URL.includes('your-project-id')),
+        upstreamProxyFallback: !isGeminiConfigured() ? UPSTREAM_BACKEND_URL : null
       }
     }));
+    return;
+  }
+
+  if (shouldProxyToUpstream(pathname)) {
+    await proxyApiRequest();
     return;
   }
 
