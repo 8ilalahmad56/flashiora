@@ -398,7 +398,7 @@
                 const createdDeck = await window.FlashioraSupabase.SM2Engine.createDeck({
                   title: file.name.replace(/\.[^/.]+$/, ""),
                   subject: 'Uploaded Study Notes',
-                  description: `Uploaded from ${file.name} (${pageCount} pages, ${charCount} characters)`,
+                  description: `Uploaded from ${file.name} (${pageCount} pages, ${charCount} characters${meta.ocrUsed ? ', AI OCR extracted' : ''})`,
                   sourceFileName: file.name,
                   charCount,
                   pageCount,

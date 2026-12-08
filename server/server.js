@@ -28,7 +28,8 @@ import {
   generateExplanation,
   answerDocumentQuestion,
   explainMissedMCQ,
-  gradeActiveRecallAnswer
+  gradeActiveRecallAnswer,
+  extractTextFromScannedPdfWithGemini
 } from './services/geminiService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -243,7 +244,7 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({
       status: 'online',
       service: 'Flashiora Backend API',
-      version: '1.1.0',
+      version: '1.2.0',
       timestamp: new Date().toISOString(),
       configured: {
         geminiApiKey: isGeminiConfigured(),
@@ -316,16 +317,39 @@ const server = http.createServer(async (req, res) => {
 
         const isPdf = fileName.toLowerCase().endsWith('.pdf') || fileBuffer.slice(0, 5).toString('ascii') === '%PDF-';
         if (isPdf) {
-          const parsed = await parsePdfBuffer(fileBuffer);
-          extractedText = parsed.text || '';
+          let parsedPages = 1;
+          try {
+            const parsed = await parsePdfBuffer(fileBuffer);
+            extractedText = parsed.text || '';
+            parsedPages = parsed.numPages || 1;
+          } catch (pdfParseErr) {
+            console.warn('Standard PDF text parser failed, trying Gemini OCR:', pdfParseErr.message);
+          }
+
+          let ocrUsed = false;
+          if (!isReadableDocumentText(extractedText)) {
+            try {
+              extractedText = await extractTextFromScannedPdfWithGemini(fileBuffer, fileName);
+              ocrUsed = true;
+            } catch (ocrErr) {
+              sendJson(422, {
+                success: false,
+                code: 'UNREADABLE_PDF',
+                error: `No embedded text was found and automatic OCR failed: ${ocrErr.message}`
+              });
+              return;
+            }
+          }
+
           metadata = {
             fileName,
-            charCount: parsed.charCount || extractedText.length,
-            pages: parsed.numPages || 1
+            charCount: extractedText.length,
+            pages: parsedPages,
+            ocrUsed
           };
         } else {
           extractedText = normalizeExtractedText(fileBuffer.toString('utf-8'));
-          metadata = { fileName, charCount: extractedText.length, pages: 1 };
+          metadata = { fileName, charCount: extractedText.length, pages: 1, ocrUsed: false };
         }
       }
 

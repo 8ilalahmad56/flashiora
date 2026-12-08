@@ -18,18 +18,45 @@ export function isGeminiConfigured() {
   return Boolean(getGeminiApiKey());
 }
 
-const DEFAULT_MODELS = [
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3-flash-preview',
-  'gemini-3.1-flash-lite',
-  'gemini-flash-latest'
+/**
+ * Prioritized Gemini Flash model catalog with per-model capability flags.
+ * Models supporting thinkingBudget: 0 respond in ~1.7-4s instead of 15-26s.
+ */
+const MODEL_CATALOG = [
+  { name: 'gemini-3-flash-preview', supportsThinkingZero: true },
+  { name: 'gemini-3.5-flash', supportsThinkingZero: true },
+  { name: 'gemini-3.5-flash-lite', supportsThinkingZero: false },
+  { name: 'gemini-3.1-flash-lite', supportsThinkingZero: false },
+  { name: 'gemini-flash-latest', supportsThinkingZero: true }
 ];
 
-function getModelPriorityList() {
+// Adaptive circuit-breaker state: temporarily demote models hitting 503/429/timeouts
+const MODEL_COOLDOWN_MS = 2 * 60 * 1000; // 2 minutes
+const modelCooldownUntil = new Map();
+
+function markModelUnhealthy(modelName) {
+  modelCooldownUntil.set(modelName, Date.now() + MODEL_COOLDOWN_MS);
+}
+
+function markModelHealthy(modelName) {
+  modelCooldownUntil.delete(modelName);
+}
+
+function getOrderedModels() {
   const preferred = (process.env.GEMINI_MODEL || '').trim();
-  if (!preferred) return DEFAULT_MODELS;
-  return [preferred, ...DEFAULT_MODELS.filter(m => m !== preferred)];
+  const baseList = preferred
+    ? [
+        MODEL_CATALOG.find(m => m.name === preferred) || { name: preferred, supportsThinkingZero: true },
+        ...MODEL_CATALOG.filter(m => m.name !== preferred)
+      ]
+    : [...MODEL_CATALOG];
+
+  const now = Date.now();
+  const healthy = baseList.filter(m => (modelCooldownUntil.get(m.name) || 0) <= now);
+  const cooling = baseList.filter(m => (modelCooldownUntil.get(m.name) || 0) > now);
+
+  // Try healthy models first, then fall back to cooling ones if all healthy failed
+  return [...healthy, ...cooling];
 }
 
 function sleep(ms) {
@@ -49,7 +76,6 @@ export function parseJsonResponse(rawText) {
   try {
     return JSON.parse(trimmed);
   } catch {
-    // Strip markdown code fences
     const unfenced = trimmed
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/i, '')
@@ -57,7 +83,6 @@ export function parseJsonResponse(rawText) {
     try {
       return JSON.parse(unfenced);
     } catch {
-      // Locate outermost JSON array or object
       const firstArr = unfenced.indexOf('[');
       const firstObj = unfenced.indexOf('{');
       let start = -1;
@@ -84,19 +109,22 @@ export function parseJsonResponse(rawText) {
 
 /**
  * Call Google Gemini REST API with:
- * - Multi-model fallback across live Gemini Flash models
- * - Exponential backoff retry for transient 429 / 5xx errors
+ * - Fast latency optimization (thinkingBudget: 0 where supported)
+ * - Adaptive circuit-breaker cooldowns for models with 503/429 demand spikes
+ * - Multi-model failover across live Gemini Flash models
+ * - Multimodal `parts` support (e.g., inline PDF OCR)
  * - Per-attempt AbortController timeout protection
- * - Structured JSON schema enforcement when requested
  */
 export async function callGemini({
   systemInstruction = '',
-  prompt,
+  prompt = '',
+  parts = null,
   responseSchema = null,
   expectJson = false,
   temperature = 0.4,
   maxOutputTokens = 4096,
-  timeoutMs = 28000
+  timeoutMs = 18000,
+  disableThinking = true
 }) {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
@@ -104,41 +132,42 @@ export async function callGemini({
   }
 
   const useJson = Boolean(expectJson || responseSchema);
-  const generationConfig = {
-    temperature,
-    topK: 40,
-    topP: 0.95,
-    maxOutputTokens
-  };
+  const contentParts = Array.isArray(parts) && parts.length > 0
+    ? parts
+    : [{ text: prompt }];
 
-  if (useJson) {
-    generationConfig.responseMimeType = 'application/json';
-  }
-  if (responseSchema && typeof responseSchema === 'object') {
-    generationConfig.responseSchema = responseSchema;
-  }
-
-  const bodyPayload = {
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: prompt }]
-      }
-    ],
-    generationConfig
-  };
-
-  if (systemInstruction) {
-    bodyPayload.systemInstruction = {
-      parts: [{ text: systemInstruction }]
-    };
-  }
-
-  const models = getModelPriorityList();
+  const models = getOrderedModels();
   let lastError = null;
 
-  for (const model of models) {
+  for (const modelInfo of models) {
+    const model = modelInfo.name;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+    const generationConfig = {
+      temperature,
+      topK: 40,
+      topP: 0.95,
+      maxOutputTokens
+    };
+
+    if (disableThinking && modelInfo.supportsThinkingZero) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+    if (useJson) {
+      generationConfig.responseMimeType = 'application/json';
+    }
+    if (responseSchema && typeof responseSchema === 'object') {
+      generationConfig.responseSchema = responseSchema;
+    }
+
+    const bodyPayload = {
+      contents: [{ role: 'user', parts: contentParts }],
+      generationConfig
+    };
+
+    if (systemInstruction) {
+      bodyPayload.systemInstruction = { parts: [{ text: systemInstruction }] };
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -170,19 +199,22 @@ export async function callGemini({
           );
         }
         lastError = new Error(`Gemini API Error (${model}) [400]: ${errBody.slice(0, 250)}`);
+        markModelUnhealthy(model);
         continue;
       }
 
       if (res.status === 404) {
         lastError = new Error(`Model ${model} unavailable [404]`);
+        markModelUnhealthy(model);
         continue;
       }
 
       if (res.status === 429 || res.status >= 500) {
         const errBody = await res.text();
         lastError = new Error(`Gemini ${model} returned [${res.status}]: ${errBody.slice(0, 200)}`);
-        await sleep(300);
-        continue; // Fail over immediately to next healthy model
+        markModelUnhealthy(model);
+        await sleep(200);
+        continue;
       }
 
       if (!res.ok) {
@@ -209,8 +241,8 @@ export async function callGemini({
         continue;
       }
 
-      const parts = candidate.content?.parts || [];
-      const rawText = parts
+      const respParts = candidate.content?.parts || [];
+      const rawText = respParts
         .filter(p => !p.thought && typeof p.text === 'string')
         .map(p => p.text)
         .join('\n')
@@ -220,6 +252,8 @@ export async function callGemini({
         lastError = new Error(`Gemini (${model}) returned empty text output.`);
         continue;
       }
+
+      markModelHealthy(model);
 
       if (useJson) {
         return parseJsonResponse(rawText);
@@ -232,10 +266,10 @@ export async function callGemini({
 
       if (err.name === 'AbortError') {
         lastError = new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s on ${model}.`);
-        continue;
+      } else {
+        lastError = err;
       }
-
-      lastError = err;
+      markModelUnhealthy(model);
     }
   }
 

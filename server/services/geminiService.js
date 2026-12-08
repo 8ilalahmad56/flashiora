@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { callGemini } from '../config/gemini.js';
-import { isReadableDocumentText, selectRelevantContext } from './pdfService.js';
+import { isReadableDocumentText, normalizeExtractedText, selectRelevantContext } from './pdfService.js';
 
 // ===================================================================
 // IN-MEMORY RESPONSE CACHE (Cost & Latency Optimization)
@@ -666,6 +666,48 @@ Student Typed Answer: "${cleanStudent}"`;
   };
 }
 
+// ===================================================================
+// 8. MULTIMODAL GEMINI OCR FOR SCANNED IMAGE-ONLY PDFS
+// ===================================================================
+const MAX_INLINE_OCR_BYTES = 18 * 1024 * 1024; // 18MB safe inline payload limit
+
+export async function extractTextFromScannedPdfWithGemini(fileBuffer, fileName = 'Document.pdf') {
+  if (!fileBuffer || fileBuffer.length === 0) {
+    throw new Error('Uploaded PDF buffer is empty.');
+  }
+  if (fileBuffer.length > MAX_INLINE_OCR_BYTES) {
+    throw new Error('Scanned PDF exceeds the 18 MB limit for automatic OCR. Please upload a smaller PDF or compressed pages.');
+  }
+
+  const fileHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+  const cacheKey = makeCacheKey('pdf_ocr', { fileHash });
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  const base64Data = fileBuffer.toString('base64');
+  const systemInstruction = `You are a high-accuracy document OCR transcription engine. Read every visible page, heading, paragraph, bullet, diagram label, and table in the attached PDF image/pages and transcribe ALL readable text accurately page-by-page using [Page 1], [Page 2], etc. Do NOT summarize, skip sections, or invent text that is not present in the document.`;
+
+  const rawOcr = await callGemini({
+    systemInstruction,
+    parts: [
+      { inlineData: { mimeType: 'application/pdf', data: base64Data } },
+      { text: `Perform complete, accurate OCR transcription of "${fileName}" page by page using [Page N] markers. Output plain readable text only.` }
+    ],
+    expectJson: false,
+    temperature: 0.1,
+    maxOutputTokens: 8192,
+    timeoutMs: 45000
+  });
+
+  const cleanOcr = normalizeExtractedText(rawOcr);
+  if (!isReadableDocumentText(cleanOcr)) {
+    throw new Error('OCR could not detect readable text inside this PDF. The pages may be blank or illegible.');
+  }
+
+  setCached(cacheKey, cleanOcr);
+  return cleanOcr;
+}
+
 export default {
   calculateSM2,
   generateFlashcards,
@@ -674,5 +716,6 @@ export default {
   answerDocumentQuestion,
   generateMCQs,
   explainMissedMCQ,
-  gradeActiveRecallAnswer
+  gradeActiveRecallAnswer,
+  extractTextFromScannedPdfWithGemini
 };
