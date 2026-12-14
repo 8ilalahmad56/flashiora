@@ -58,6 +58,55 @@
    * @param {Date|string} [params.currentDate] Base date for next review (default today)
    * @returns {Object} { easinessFactor, repetitions, intervalDays, nextReviewDate, isReset }
    */
+  function computeIntervalForGrade(q, n, prevInterval, currentEF, updatedEF) {
+    if (q < 3) {
+      return { repetitions: 0, intervalDays: 0, isReset: true };
+    }
+
+    const baseInterval = Math.max(0, Number(prevInterval) || 0);
+    const goodEF = Math.max(MIN_EF, Number(currentEF) || DEFAULT_EF);
+
+    let goodInt;
+    if (n === 0) {
+      goodInt = 2;
+    } else if (n === 1) {
+      goodInt = Math.max(baseInterval + 2, 6);
+    } else {
+      goodInt = Math.max(baseInterval + 1, Math.round(baseInterval * goodEF));
+    }
+
+    let finalInt;
+    if (q === 3) {
+      // Hard: shorter than Good, scaled conservatively
+      if (n === 0) {
+        finalInt = 1;
+      } else if (n === 1) {
+        finalInt = Math.min(goodInt - 1, Math.max(baseInterval + 1, Math.round(goodInt * 0.65)));
+      } else {
+        const hardFactor = Math.max(1.2, Math.min(1.5, updatedEF * 0.6));
+        finalInt = Math.min(goodInt - 1, Math.max(baseInterval + 1, Math.round(baseInterval * hardFactor)));
+      }
+    } else if (q >= 5) {
+      // Easy: longer than Good via SM-2 Easy bonus
+      if (n === 0) {
+        finalInt = 4;
+      } else if (n === 1) {
+        finalInt = Math.max(goodInt + 2, Math.round(goodInt * 1.45));
+      } else {
+        finalInt = Math.max(goodInt + 1, Math.round(baseInterval * updatedEF * 1.3));
+      }
+    } else {
+      // Good (q === 4)
+      finalInt = goodInt;
+    }
+
+    return {
+      repetitions: n + 1,
+      intervalDays: Math.max(1, finalInt),
+      isReset: false
+    };
+  }
+
   function calculate({
     easinessFactor = DEFAULT_EF,
     repetitions = 0,
@@ -66,47 +115,31 @@
     currentDate = new Date()
   }) {
     const q = Math.max(0, Math.min(5, Number(qualityScore)));
-    let ef = Number(easinessFactor) || DEFAULT_EF;
-    let n = Number(repetitions) || 0;
-    let interval = Number(intervalDays) || 0;
+    const currentEf = Number(easinessFactor) || DEFAULT_EF;
+    const n = Math.max(0, Number(repetitions) || 0);
+    const prevInterval = Math.max(0, Number(intervalDays) || 0);
 
-    // 1. Calculate new Easiness Factor
+    // 1. Standard SM-2 Easiness Factor update
     // EF' = EF + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
     const efDelta = 0.1 - (5 - q) * (0.08 + (5 - q) * 0.02);
-    ef = ef + efDelta;
+    let ef = currentEf + efDelta;
     if (ef < MIN_EF) ef = MIN_EF;
     ef = parseFloat(ef.toFixed(2));
 
-    // 2. Calculate new Repetitions & Interval
-    let isReset = false;
-    if (q < 3) {
-      // Failure (Again / Hard reset): card goes back to beginning
-      n = 0;
-      interval = 1;
-      isReset = true;
-    } else {
-      // Successful recall
-      if (n === 0) {
-        interval = 1; // 1 day
-      } else if (n === 1) {
-        interval = 6; // 6 days
-      } else {
-        interval = Math.round(interval * ef);
-      }
-      n += 1;
-    }
+    // 2. Calculate new Repetitions & Distinct Interval per quality rating
+    const step = computeIntervalForGrade(q, n, prevInterval, currentEf, ef);
 
-    // 3. Compute Next Review Date
+    // 3. Compute Next Review Date (local YYYY-MM-DD)
     const base = new Date(currentDate);
-    base.setDate(base.getDate() + interval);
+    base.setDate(base.getDate() + step.intervalDays);
     const nextReviewDate = formatDate(base);
 
     return {
       easinessFactor: ef,
-      repetitions: n,
-      intervalDays: interval,
+      repetitions: step.repetitions,
+      intervalDays: step.intervalDays,
       nextReviewDate,
-      isReset,
+      isReset: step.isReset,
       qualityScore: q
     };
   }

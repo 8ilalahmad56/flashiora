@@ -15,6 +15,9 @@
     playerName: (window.FlashioraAuth && window.FlashioraAuth.getUser()?.name) || 'Player',
     opponentName: 'Friend',
     room: null,
+    userDocs: {},
+    isLoadingDocs: false,
+    battleFinishedHandled: false,
     currentRound: 0,
     roundDuration: 15,    // seconds per question
     timerInterval: null,
@@ -28,6 +31,15 @@
     supabaseChannel: null,
     isSupabaseConnected: false
   };
+
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   // DOM Elements Cache
   const el = {};
@@ -51,6 +63,7 @@
     el.hostNameInput = document.getElementById('host-name-input');
     el.guestNameInput = document.getElementById('guest-name-input');
     el.battleSubjectSelect = document.getElementById('battle-subject-select');
+    el.battleDocHint = document.getElementById('battle-doc-hint');
 
     const authUser = (window.FlashioraAuth && typeof window.FlashioraAuth.getUser === 'function')
       ? window.FlashioraAuth.getUser()
@@ -257,25 +270,134 @@
   // ==============================================================
 
   /**
+   * Load authenticated user's uploaded PDFs from Supabase into 1v1 Battle selector
+   */
+  async function loadUploadedBattleDocuments() {
+    if (!el.battleSubjectSelect) return;
+
+    state.isLoadingDocs = true;
+    state.userDocs = {};
+    el.battleSubjectSelect.disabled = true;
+    el.battleSubjectSelect.innerHTML = '<option value="">Loading your uploaded PDFs...</option>';
+    if (el.battleDocHint) {
+      el.battleDocHint.textContent = 'Fetching your uploaded documents from Supabase Cloud...';
+    }
+
+    let loadError = '';
+    let userId = null;
+
+    try {
+      if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
+        userId = typeof window.FlashioraSupabase.getUserId === 'function'
+          ? await window.FlashioraSupabase.getUserId()
+          : null;
+
+        if (userId) {
+          const decks = await window.FlashioraSupabase.SM2Engine.getDecks();
+          (decks || []).forEach(d => {
+            const fileName = (d.source_file_name && d.source_file_name.trim()) || d.title || 'Uploaded Document';
+            const title = (d.title && d.title.trim()) || fileName;
+            const rawText = (d.raw_text && d.raw_text.trim()) ? d.raw_text : '';
+            state.userDocs[d.id] = {
+              id: d.id,
+              title,
+              fileName,
+              text: rawText
+            };
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('Could not fetch uploaded PDFs for Battle:', err);
+      loadError = err?.message || 'Could not load uploaded documents.';
+    }
+
+    state.isLoadingDocs = false;
+    el.battleSubjectSelect.disabled = false;
+
+    const docIds = Object.keys(state.userDocs);
+    if (loadError) {
+      el.battleSubjectSelect.innerHTML = `<option value="">Error loading documents</option>`;
+      if (el.battleDocHint) {
+        el.battleDocHint.innerHTML = `<span style="color: var(--danger);">⚠️ ${escapeHtml(loadError)}</span>`;
+      }
+      return;
+    }
+
+    if (!userId) {
+      el.battleSubjectSelect.innerHTML = '<option value="">Sign in to view your uploaded PDFs</option>';
+      if (el.battleDocHint) {
+        el.battleDocHint.innerHTML = '<a href="auth.html" style="color: var(--primary); font-weight: 600;">Sign in</a> and upload PDFs on the Dashboard to battle from your notes.';
+      }
+      return;
+    }
+
+    if (docIds.length === 0) {
+      el.battleSubjectSelect.innerHTML = '<option value="">No uploaded PDFs yet</option>';
+      if (el.battleDocHint) {
+        el.battleDocHint.innerHTML = 'No uploaded PDFs found. <a href="index.html" style="color: var(--primary); font-weight: 600;">Upload a PDF on Dashboard</a> first.';
+      }
+      return;
+    }
+
+    el.battleSubjectSelect.innerHTML = docIds.map(id => {
+      const doc = state.userDocs[id];
+      return `<option value="${escapeHtml(id)}">📄 ${escapeHtml(doc.fileName)}</option>`;
+    }).join('');
+    el.battleSubjectSelect.value = docIds[0];
+
+    if (el.battleDocHint) {
+      el.battleDocHint.textContent = `${docIds.length} uploaded PDF${docIds.length === 1 ? '' : 's'} ready. Battle MCQs are AI-generated from the selected file.`;
+    }
+  }
+
+  /**
    * Host creates a new battle room
    */
   async function createBattleRoom() {
+    if (state.isLoadingDocs) {
+      alert('Still loading your uploaded PDFs. Please wait a moment.');
+      return;
+    }
+
     const authUser = (window.FlashioraAuth && typeof window.FlashioraAuth.getUser === 'function') ? window.FlashioraAuth.getUser() : null;
     const defaultHost = authUser?.name || 'Host';
     const hostName = el.hostNameInput ? el.hostNameInput.value.trim() || defaultHost : defaultHost;
-    const subject = el.battleSubjectSelect ? el.battleSubjectSelect.value : 'biology';
+    const selectedDeckId = el.battleSubjectSelect ? el.battleSubjectSelect.value : '';
+    const selectedDoc = selectedDeckId ? state.userDocs[selectedDeckId] : null;
+
+    if (!selectedDoc) {
+      alert('Please upload a PDF on the Dashboard and select it here before creating a Battle Room.');
+      return;
+    }
+    if (!selectedDoc.text || selectedDoc.text.trim().length < 40) {
+      alert(`The document "${selectedDoc.fileName}" has no extracted text available. Please re-upload it on the Dashboard.`);
+      return;
+    }
 
     state.role = 'host';
     state.playerName = hostName;
+    state.battleFinishedHandled = false;
 
     try {
       el.btnGenerateRoom.disabled = true;
-      el.btnGenerateRoom.innerHTML = '<span>Generating 6-char Room Code...</span><span class="spinner-inline">⏳</span>';
+      el.btnGenerateRoom.innerHTML = '<span>Generating AI Questions from PDF...</span><span class="spinner-inline">⏳</span>';
+
+      const hostId = (window.FlashioraSupabase && typeof window.FlashioraSupabase.getUserId === 'function')
+        ? await window.FlashioraSupabase.getUserId()
+        : (authUser?.id || null);
 
       const res = await fetch('/api/battle/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hostName, subject })
+        body: JSON.stringify({
+          hostName,
+          hostId,
+          deckId: selectedDoc.id,
+          subject: selectedDoc.fileName,
+          documentText: selectedDoc.text,
+          questionCount: 5
+        })
       });
 
       const data = await res.json();
@@ -296,7 +418,7 @@
       if (el.hostWaitingText) {
         el.hostWaitingText.innerHTML = `
           <span class="status-indicator-dot pulse"></span>
-          <span>Room Code <strong>${state.roomCode}</strong> ready. Waiting for your friend to enter...</span>
+          <span>Room Code <strong>${state.roomCode}</strong> ready (${escapeHtml(selectedDoc.fileName)}). Waiting for your friend...</span>
         `;
       }
 
@@ -315,7 +437,8 @@
    */
   async function joinBattleRoom() {
     const rawCode = el.joinCodeInput ? el.joinCodeInput.value.trim().toUpperCase() : '';
-    const guestName = el.guestNameInput ? el.guestNameInput.value.trim() || 'Jordan' : 'Jordan';
+    const authUser = (window.FlashioraAuth && typeof window.FlashioraAuth.getUser === 'function') ? window.FlashioraAuth.getUser() : null;
+    const guestName = el.guestNameInput ? el.guestNameInput.value.trim() || authUser?.name || 'Guest' : (authUser?.name || 'Guest');
 
     if (!rawCode || rawCode.length < 5) {
       alert('Please enter a valid 6-character alphanumeric room code (e.g. BTL942 or K8M2P4)!');
@@ -336,15 +459,20 @@
     state.role = 'guest';
     state.playerName = guestName;
     state.roomCode = rawCode;
+    state.battleFinishedHandled = false;
 
     try {
       el.btnJoinRoom.disabled = true;
       el.btnJoinRoom.innerHTML = '<span>Connecting to Room...</span><span class="spinner-inline">⏳</span>';
 
+      const guestId = (window.FlashioraSupabase && typeof window.FlashioraSupabase.getUserId === 'function')
+        ? await window.FlashioraSupabase.getUserId()
+        : (authUser?.id || null);
+
       const res = await fetch('/api/battle/join', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomCode: rawCode, guestName })
+        body: JSON.stringify({ roomCode: rawCode, guestName, guestId })
       });
 
       const data = await res.json();
@@ -676,6 +804,8 @@
    * Battle Concludes: Render Victory Podium & Question Review
    */
   function onBattleFinished(payload) {
+    if (state.battleFinishedHandled) return;
+    state.battleFinishedHandled = true;
     clearInterval(state.timerInterval);
 
     // Switch screen to Podium
@@ -701,8 +831,8 @@
       }
     }
 
-    const hostName = state.room?.host?.name || 'Host';
-    const guestName = state.opponentName || 'Jordan';
+    const hostName = payload.hostName || state.room?.host?.name || (isHost ? state.playerName : state.opponentName) || 'Host';
+    const guestName = payload.guestName || state.room?.guest?.name || (!isHost ? state.playerName : state.opponentName) || 'Guest';
 
     if (el.podiumSubtitle) {
       if (isTie) {
@@ -710,7 +840,7 @@
       } else {
         const winnerName = winner === 'host' ? hostName : guestName;
         const winnerScore = winner === 'host' ? hostScore : guestScore;
-        el.podiumSubtitle.innerHTML = `<strong>${winnerName}</strong> took the championship with <strong>${winnerScore.toLocaleString()} points</strong>!`;
+        el.podiumSubtitle.innerHTML = `<strong>${escapeHtml(winnerName)}</strong> took the championship with <strong>${winnerScore.toLocaleString()} points</strong>!`;
       }
     }
 
@@ -770,6 +900,9 @@
     // Persist Match Record and Update Leaderboard in Supabase (Module D: BattlePodium)
     persistBattleToSupabase({
       winner,
+      hostId: payload.hostId || state.room?.host?.userId || null,
+      guestId: payload.guestId || state.room?.guest?.userId || null,
+      subject: payload.subject || state.room?.subject || 'Uploaded PDF',
       hostName,
       guestName,
       hostScore,
@@ -785,11 +918,25 @@
   /**
    * Persist Battle Session and Leaderboard to Supabase Cloud Database
    */
-  async function persistBattleToSupabase({ winner, hostName, guestName, hostScore, guestScore, questions, hostAnswers, guestAnswers, didIWin, myScore }) {
+  async function persistBattleToSupabase({
+    winner,
+    hostId,
+    guestId,
+    subject,
+    hostName,
+    guestName,
+    hostScore,
+    guestScore,
+    questions,
+    hostAnswers,
+    guestAnswers,
+    didIWin,
+    myScore
+  }) {
     if (!el.podiumCloudStatus) return;
 
     if (!window.FlashioraSupabase || !window.FlashioraSupabase.BattlePodium) {
-      el.podiumCloudStatus.textContent = '☁️ Supabase BattlePodium Ready';
+      el.podiumCloudStatus.textContent = '☁️ Supabase BattlePodium Unavailable';
       return;
     }
 
@@ -798,11 +945,25 @@
     el.podiumCloudStatus.style.color = 'var(--primary-color)';
 
     try {
+      const currentUserId = typeof window.FlashioraSupabase.getUserId === 'function'
+        ? await window.FlashioraSupabase.getUserId()
+        : null;
+
+      if (!currentUserId) {
+        el.podiumCloudStatus.textContent = '⚠️ Sign in to save your match & update the Leaderboard';
+        el.podiumCloudStatus.style.background = 'rgba(245, 158, 11, 0.16)';
+        el.podiumCloudStatus.style.color = '#b45309';
+        return;
+      }
+
       const winnerName = winner === 'tie' ? 'Tie' : (winner === 'host' ? hostName : guestName);
 
       await window.FlashioraSupabase.BattlePodium.saveBattleRecord({
         roomCode: state.roomCode || 'MATCH',
-        subject: state.room?.subject || 'General Study',
+        subject: subject || 'Uploaded PDF',
+        role: state.role || 'host',
+        hostId,
+        guestId,
         hostName,
         guestName,
         hostScore,
@@ -816,12 +977,18 @@
         }
       });
 
-      // Update player points in leaderboard
-      await window.FlashioraSupabase.BattlePodium.updateUserPoints(myScore || 0, didIWin);
+      // Update authenticated player's points, matches_played, matches_won & win_rate in leaderboard
+      await window.FlashioraSupabase.BattlePodium.updateUserPoints(myScore || 0, didIWin, {
+        playerName: state.playerName
+      });
 
       el.podiumCloudStatus.textContent = '☁️ Match Record & Leaderboard Saved to Supabase Cloud ✅';
       el.podiumCloudStatus.style.background = 'rgba(16, 185, 129, 0.15)';
       el.podiumCloudStatus.style.color = '#10b981';
+
+      if (el.leaderboardModal && el.leaderboardModal.style.display === 'flex') {
+        openLeaderboardModal();
+      }
     } catch (err) {
       console.warn('Could not persist battle session to Supabase:', err);
       el.podiumCloudStatus.textContent = '⚠️ Battle Sync: ' + (err.message || 'Offline');
@@ -854,6 +1021,9 @@
     }
 
     try {
+      const currentUserId = typeof window.FlashioraSupabase.getUserId === 'function'
+        ? await window.FlashioraSupabase.getUserId()
+        : null;
       const leaderboard = await window.FlashioraSupabase.BattlePodium.getLeaderboard(25);
 
       if (!leaderboard || leaderboard.length === 0) {
@@ -882,27 +1052,32 @@
             ${leaderboard.map((row, idx) => {
               const rankIcons = ['🥇', '🥈', '🥉'];
               const rankDisplay = idx < 3 ? rankIcons[idx] : `#${idx + 1}`;
-              const winPct = row.battles_played > 0 
-                ? Math.round((row.battles_won / row.battles_played) * 100) 
-                : 0;
-              const name = row.profiles?.username || row.profiles?.email?.split('@')[0] || `Scholar ${idx + 1}`;
+              const matchesPlayed = Number(row.matches_played) || 0;
+              const matchesWon = Number(row.matches_won) || 0;
+              const winPct = matchesPlayed > 0
+                ? Math.round((matchesWon / matchesPlayed) * 100)
+                : Math.round(Number(row.win_rate) || 0);
+              const name = (row.username && row.username.trim()) || `Scholar ${idx + 1}`;
+              const isMe = Boolean(currentUserId && row.user_id && row.user_id === currentUserId);
 
               return `
-                <tr style="border-bottom: 1px solid var(--border-color); ${idx === 0 ? 'background: rgba(99,102,241,0.06); font-weight: 600;' : ''}">
+                <tr style="border-bottom: 1px solid var(--border-color); ${isMe ? 'background: rgba(16,185,129,0.09); font-weight: 700;' : (idx === 0 ? 'background: rgba(99,102,241,0.06); font-weight: 600;' : '')}">
                   <td style="padding: 0.75rem 0.5rem; font-size: 1.05rem;">${rankDisplay}</td>
                   <td style="padding: 0.75rem 0.5rem;">
                     <div style="display: flex; align-items: center; gap: 0.5rem;">
-                      <div style="width: 28px; height: 28px; border-radius: 50%; background: var(--primary-color); color: white; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700;">
-                        ${name.substring(0, 2).toUpperCase()}
+                      <div style="width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; background: var(--primary); color: white; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700;">
+                        ${escapeHtml(name.substring(0, 2).toUpperCase())}
                       </div>
-                      <span style="color: var(--text-primary); font-weight: 600;">${name}</span>
+                      <span style="color: var(--text-primary); font-weight: 600;">
+                        ${escapeHtml(name)}${isMe ? ' <span style="font-size:0.74rem; color: var(--primary);">(You)</span>' : ''}
+                      </span>
                     </div>
                   </td>
-                  <td style="padding: 0.75rem 0.5rem; text-align: right; color: var(--primary-color); font-weight: 700;">
-                    ${(row.total_points || 0).toLocaleString()}
+                  <td style="padding: 0.75rem 0.5rem; text-align: right; color: var(--primary); font-weight: 700;">
+                    ${(Number(row.total_points) || 0).toLocaleString()}
                   </td>
                   <td style="padding: 0.75rem 0.5rem; text-align: center; color: var(--text-secondary);">
-                    ${row.battles_won || 0} / ${row.battles_played || 0}
+                    ${matchesWon} / ${matchesPlayed}
                   </td>
                   <td style="padding: 0.75rem 0.5rem; text-align: right; font-weight: 600; color: ${winPct >= 60 ? '#10b981' : 'var(--text-secondary)'};">
                     ${winPct}%
@@ -916,7 +1091,7 @@
     } catch (err) {
       el.leaderboardContainer.innerHTML = `
         <div style="text-align: center; padding: 2rem; color: #ef4444;">
-          <p>⚠️ Error fetching leaderboard: ${err.message}</p>
+          <p>⚠️ Error fetching leaderboard: ${escapeHtml(err.message)}</p>
         </div>
       `;
     }
@@ -991,6 +1166,17 @@
     initElements();
     bindEvents();
     initSupabaseIfAvailable();
+    loadUploadedBattleDocuments();
+
+    if (window.FlashioraSupabase && typeof window.FlashioraSupabase.onReady === 'function') {
+      window.FlashioraSupabase.onReady(() => {
+        loadUploadedBattleDocuments();
+      });
+    }
+
+    window.addEventListener('flashiora:user-changed', () => {
+      loadUploadedBattleDocuments();
+    });
   });
 
   // Global Export

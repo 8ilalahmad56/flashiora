@@ -22,6 +22,7 @@ import { isGeminiConfigured } from './config/gemini.js';
 import { parsePdfBuffer, isReadableDocumentText, normalizeExtractedText } from './services/pdfService.js';
 import {
   calculateSM2,
+  getSM2Previews,
   generateMCQs,
   generateFlashcards,
   identifyImportantTopics,
@@ -159,9 +160,11 @@ function sanitizeRoomForClient(room) {
   return {
     code: room.code,
     subject: room.subject,
+    deckId: room.deckId || null,
     status: room.status,
     host: room.host ? {
       name: room.host.name,
+      userId: room.host.userId || null,
       score: room.host.score,
       ready: room.host.ready,
       connected: room.host.connected,
@@ -169,6 +172,7 @@ function sanitizeRoomForClient(room) {
     } : null,
     guest: room.guest ? {
       name: room.guest.name,
+      userId: room.guest.userId || null,
       score: room.guest.score,
       ready: room.guest.ready,
       connected: room.guest.connected,
@@ -192,6 +196,33 @@ function broadcastRoomEvent(room, eventName, data) {
       room.listeners.delete(clientRes);
     }
   }
+}
+
+function finishBattleRoom(room) {
+  if (!room || room.finishedBroadcasted) return;
+  room.finishedBroadcasted = true;
+  room.status = 'finished';
+
+  const hostScore = room.host ? room.host.score : 0;
+  const guestScore = room.guest ? room.guest.score : 0;
+  let winner = 'tie';
+  if (hostScore > guestScore) winner = 'host';
+  else if (guestScore > hostScore) winner = 'guest';
+
+  broadcastRoomEvent(room, 'battle_finished', {
+    winner,
+    hostScore,
+    guestScore,
+    hostId: room.host?.userId || null,
+    guestId: room.guest?.userId || null,
+    hostName: room.host?.name || 'Host',
+    guestName: room.guest?.name || 'Guest',
+    subject: room.subject,
+    deckId: room.deckId || null,
+    questions: room.questions,
+    hostAnswers: room.host ? room.host.answers : [],
+    guestAnswers: room.guest ? room.guest.answers : []
+  });
 }
 
 // Request Body Parser Helper
@@ -502,14 +533,18 @@ const server = http.createServer(async (req, res) => {
         studentAnswer: body.studentAnswer || ''
       });
 
-      const sm2Update = calculateSM2({
+      const sm2Params = {
         easinessFactor: body.easinessFactor || 2.5,
         repetitions: body.repetitions || 0,
-        intervalDays: body.intervalDays || 0,
+        intervalDays: body.intervalDays || 0
+      };
+      const sm2Update = calculateSM2({
+        ...sm2Params,
         qualityScore: gradeResult.sm2_quality
       });
+      const sm2Options = getSM2Previews(sm2Params);
 
-      sendJson(200, { success: true, evaluation: gradeResult, sm2: sm2Update });
+      sendJson(200, { success: true, evaluation: gradeResult, sm2: sm2Update, sm2Options });
     } catch (err) {
       sendAiError(err, 'Failed to evaluate active recall answer.');
     }
@@ -521,7 +556,8 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await parseJsonBody(req);
       const result = calculateSM2(body);
-      sendJson(200, { success: true, data: result });
+      const previews = getSM2Previews(body);
+      sendJson(200, { success: true, data: result, previews });
     } catch (err) {
       console.error('SM2 Error:', err);
       sendJson(500, { success: false, error: err.message });
@@ -594,22 +630,87 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 9. Create Battle Room with 6-character Code
+  // 9. Create Battle Room with 6-character Code (from selected uploaded PDF via Gemini AI)
   if (pathname === '/api/battle/create' && req.method === 'POST') {
     try {
       const body = await parseJsonBody(req);
-      const { hostName = 'Host', subject = 'biology' } = body;
+      const {
+        hostName = 'Host',
+        hostId = null,
+        subject = 'Uploaded Study Document',
+        deckId = null,
+        documentText = '',
+        questionCount = 5
+      } = body;
+
+      let questions = [];
+      const count = Math.max(3, Math.min(10, parseInt(questionCount, 10) || 5));
+
+      if (documentText && String(documentText).trim()) {
+        if (!isReadableDocumentText(documentText)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: false,
+            error: 'The selected document does not contain enough readable text to generate battle questions.'
+          }));
+          return;
+        }
+
+        try {
+          const generated = await generateMCQs({
+            text: documentText,
+            count,
+            difficulty: 'medium'
+          });
+          questions = (generated || []).map((q, idx) => ({
+            id: idx + 1,
+            question: q.question,
+            options: q.options,
+            correctIndex: q.correct_index !== undefined ? q.correct_index : (q.correctIndex ?? 0),
+            explanation: q.explanation?.why_correct || q.hint || 'Grounded in your selected PDF document.'
+          }));
+        } catch (aiErr) {
+          const aiMsg = aiErr?.message || 'Failed to generate AI battle questions from the selected PDF.';
+          const status = aiErr?.code === 'MISSING_GEMINI_API_KEY' ? 503 : 500;
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: aiMsg }));
+          return;
+        }
+      } else if (deckId) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: false,
+          error: 'No readable PDF content was attached for this document. Please re-upload your PDF on the Dashboard.'
+        }));
+        return;
+      } else if (BATTLE_QUESTION_BANKS[subject]) {
+        questions = BATTLE_QUESTION_BANKS[subject].map(q => ({ ...q }));
+      } else {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: false,
+          error: 'Please select an uploaded PDF document to generate battle questions.'
+        }));
+        return;
+      }
+
+      if (!questions.length) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'AI returned no battle questions for this document.' }));
+        return;
+      }
 
       const roomCode = generateRoomCode();
-      const questions = (BATTLE_QUESTION_BANKS[subject] || BATTLE_QUESTION_BANKS.biology).map(q => ({ ...q }));
-
       const room = {
         code: roomCode,
         subject,
+        deckId: deckId || null,
         status: 'waiting', // 'waiting' | 'in_progress' | 'finished'
+        finishedBroadcasted: false,
         createdAt: Date.now(),
         host: {
           name: hostName.trim() || 'Host',
+          userId: hostId || null,
           score: 0,
           answers: [],
           ready: true,
@@ -644,7 +745,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/battle/join' && req.method === 'POST') {
     try {
       const body = await parseJsonBody(req);
-      const { roomCode = '', guestName = 'Jordan' } = body;
+      const { roomCode = '', guestName = 'Guest', guestId = null } = body;
       const cleanCode = roomCode.trim().toUpperCase();
 
       const room = battleRooms.get(cleanCode);
@@ -654,8 +755,11 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      // Check: Host cannot join their own room code
-      if (room.host && room.host.name.trim().toLowerCase() === guestName.trim().toLowerCase()) {
+      // Check: Host cannot join their own room code with same account/name
+      const sameAccount = Boolean(room.host?.userId && guestId && room.host.userId === guestId);
+      const sameNameWithoutDistinctAccounts = (!room.host?.userId || !guestId) &&
+        room.host && room.host.name.trim().toLowerCase() === guestName.trim().toLowerCase();
+      if (sameAccount || sameNameWithoutDistinctAccounts) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           success: false,
@@ -671,7 +775,8 @@ const server = http.createServer(async (req, res) => {
       }
 
       room.guest = {
-        name: guestName.trim() || 'Jordan',
+        name: guestName.trim() || 'Guest',
+        userId: guestId || null,
         score: 0,
         answers: [],
         ready: true,
@@ -759,8 +864,9 @@ const server = http.createServer(async (req, res) => {
       else if (action === 'submit_answer') {
         const { roundIndex, optionIndex, timeRemaining = 0 } = data;
         const currentQ = room.questions[roundIndex];
+        const alreadySubmitted = Boolean(room.roundSubmissions[roundIndex] && room.roundSubmissions[roundIndex][role] !== undefined);
 
-        if (currentQ) {
+        if (room.status === 'in_progress' && currentQ && !alreadySubmitted) {
           const isCorrect = (optionIndex === currentQ.correctIndex);
           // Base score 500 + Speed Bonus up to 500 based on time remaining (15s total)
           const speedBonus = isCorrect ? Math.round((Math.max(0, timeRemaining) / room.roundDuration) * 500) : 0;
@@ -797,7 +903,7 @@ const server = http.createServer(async (req, res) => {
             speedBonus
           });
 
-          // Check if both players have submitted or time expired
+          // Check if both players have submitted
           const submissions = room.roundSubmissions[roundIndex];
           const bothSubmitted = submissions && submissions.host !== undefined && submissions.guest !== undefined;
 
@@ -810,23 +916,9 @@ const server = http.createServer(async (req, res) => {
               submissions
             });
 
-            // If last round, trigger finish
+            // If last round, trigger finish once
             if (roundIndex >= room.questions.length - 1) {
-              setTimeout(() => {
-                room.status = 'finished';
-                let winner = 'tie';
-                if (room.host.score > (room.guest ? room.guest.score : 0)) winner = 'host';
-                else if ((room.guest ? room.guest.score : 0) > room.host.score) winner = 'guest';
-
-                broadcastRoomEvent(room, 'battle_finished', {
-                  winner,
-                  hostScore: room.host.score,
-                  guestScore: room.guest ? room.guest.score : 0,
-                  questions: room.questions,
-                  hostAnswers: room.host.answers,
-                  guestAnswers: room.guest ? room.guest.answers : []
-                });
-              }, 2500);
+              setTimeout(() => finishBattleRoom(room), 2500);
             }
           }
         }
@@ -837,7 +929,8 @@ const server = http.createServer(async (req, res) => {
         const { roundIndex } = data;
         const currentQ = room.questions[roundIndex];
 
-        if (currentQ) {
+        if (room.status === 'in_progress' && currentQ && room.currentRound === roundIndex && !room.finishedBroadcasted) {
+          const alreadyTimeoutRevealed = Boolean(room.roundSubmissions[roundIndex]?.host && room.roundSubmissions[roundIndex]?.guest);
           if (!room.roundSubmissions[roundIndex]) {
             room.roundSubmissions[roundIndex] = {};
           }
@@ -871,37 +964,24 @@ const server = http.createServer(async (req, res) => {
             };
           }
 
-          // Force immediate round reveal to both screens without waiting
-          broadcastRoomEvent(room, 'round_revealed', {
-            roundIndex,
-            correctIndex: currentQ.correctIndex,
-            explanation: currentQ.explanation,
-            submissions: room.roundSubmissions[roundIndex],
-            timedOut: true
-          });
+          if (!alreadyTimeoutRevealed) {
+            broadcastRoomEvent(room, 'round_revealed', {
+              roundIndex,
+              correctIndex: currentQ.correctIndex,
+              explanation: currentQ.explanation,
+              submissions: room.roundSubmissions[roundIndex],
+              timedOut: true
+            });
+          }
 
           // Check if last round
           if (roundIndex >= room.questions.length - 1) {
-            setTimeout(() => {
-              room.status = 'finished';
-              let winner = 'tie';
-              if (room.host.score > (room.guest ? room.guest.score : 0)) winner = 'host';
-              else if ((room.guest ? room.guest.score : 0) > room.host.score) winner = 'guest';
-
-              broadcastRoomEvent(room, 'battle_finished', {
-                winner,
-                hostScore: room.host.score,
-                guestScore: room.guest ? room.guest.score : 0,
-                questions: room.questions,
-                hostAnswers: room.host.answers,
-                guestAnswers: room.guest ? room.guest.answers : []
-              });
-            }, 2000);
+            setTimeout(() => finishBattleRoom(room), 2000);
           } else {
             // Immediately advance to next round after 2 seconds
             setTimeout(() => {
               const nextRoundIndex = roundIndex + 1;
-              if (room.currentRound === roundIndex) {
+              if (room.status === 'in_progress' && room.currentRound === roundIndex) {
                 room.currentRound = nextRoundIndex;
                 room.roundStartTime = Date.now();
                 broadcastRoomEvent(room, 'round_started', {
@@ -918,7 +998,11 @@ const server = http.createServer(async (req, res) => {
       // Action: ADVANCE ROUND
       else if (action === 'next_round') {
         const nextRoundIndex = Number(data.roundIndex);
-        if (nextRoundIndex < room.questions.length) {
+        if (
+          room.status === 'in_progress' &&
+          nextRoundIndex === room.currentRound + 1 &&
+          nextRoundIndex < room.questions.length
+        ) {
           room.currentRound = nextRoundIndex;
           room.roundStartTime = Date.now();
           broadcastRoomEvent(room, 'round_started', {

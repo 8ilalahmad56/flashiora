@@ -120,6 +120,47 @@
       gap: 1.25rem;
     }
 
+    .deck-list > .card {
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+    }
+
+    .deck-card-title {
+      margin-bottom: 0.4rem;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .deck-card-file {
+      font-size: 0.88rem;
+      margin-bottom: 1.25rem;
+      color: var(--text-secondary);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .deck-card-file code {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-all;
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+      background: var(--bg-tertiary);
+    }
+
+    .deck-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    .deck-card-actions .btn {
+      min-width: 0;
+      max-width: 100%;
+    }
+
     .due-schedule-card {
       background: var(--bg-card);
       border: 1px solid var(--border-color);
@@ -713,13 +754,13 @@
               <span class="badge badge-success">${escapeHtml(deck.subject || 'Active Document')}</span>
               <span style="font-size: 0.85rem; color: var(--text-muted);">${cardCount} Cards · ${dueCount} Due</span>
             </div>
-            <h3 style="margin-bottom: 0.4rem;">${escapeHtml(deck.title)}</h3>
-            <p style="font-size: 0.88rem; margin-bottom: 1.25rem; color: var(--text-secondary);">
+            <h3 class="deck-card-title">${escapeHtml(deck.title)}</h3>
+            <p class="deck-card-file">
               ${deck.source_file_name ? `File: <code>${escapeHtml(deck.source_file_name)}</code>` : escapeHtml(deck.description || 'Custom Study Deck')}
             </p>
-            <div style="display: flex; gap: 0.5rem; align-items: center;">
-              <a href="flashcards.html?deck=${encodeURIComponent(deck.id)}" class="btn btn-primary btn-sm" style="flex: 1; text-align: center;">Study Cards</a>
-              <a href="quiz.html" class="btn btn-outline btn-sm">Take Quiz</a>
+            <div class="deck-card-actions">
+              <a href="flashcards.html?deck=${encodeURIComponent(deck.id)}" class="btn btn-primary btn-sm" style="flex: 1 1 110px; text-align: center;">Study Cards</a>
+              <a href="quiz.html" class="btn btn-outline btn-sm" style="flex: 0 1 auto;">Take Quiz</a>
               <button type="button" class="btn btn-outline btn-sm btn-delete-deck" title="Delete deck from Supabase" style="color: #ef4444; border-color: rgba(239,68,68,0.3); padding: 0.35rem 0.65rem;">
                 🗑️
               </button>

@@ -82,14 +82,14 @@
                 <div class="battle-field-group">
                   <label for="battle-subject-select" class="battle-field-label">
                     <span class="battle-field-icon">📚</span>
-                    <span>Battle Subject Deck</span>
+                    <span>Uploaded PDF Document</span>
                   </label>
                   <div class="battle-select-wrapper">
                     <select id="battle-subject-select" class="battle-select">
-                      <option value="biology">🧬 Biology 101: Cellular Respiration & ATP</option>
-                      <option value="cs">💻 CS201: Spaced Repetition & SM-2 Algorithm</option>
+                      <option value="">Loading your uploaded PDFs...</option>
                     </select>
                   </div>
+                  <div id="battle-doc-hint" style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.25rem; text-align: left;"></div>
                 </div>
               </div>
 
@@ -298,7 +298,7 @@
       <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1rem;">
         Top players ranked by wins and accuracy.
       </p>
-      <div id="leaderboard-table-container" style="flex: 1; overflow-y: auto; padding-right: 0.25rem;">
+      <div id="leaderboard-table-container" style="flex: 1; overflow-y: auto; overflow-x: auto; padding-right: 0.25rem;">
         <!-- Populated dynamically by battle.js -->
       </div>
     </div>

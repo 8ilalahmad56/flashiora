@@ -320,10 +320,16 @@
   }
 
   // Render SM-2 Rating Buttons with dynamic next interval previews
-  function renderSm2Buttons(card) {
+  function renderSm2Buttons(card, backendOptions = null) {
     if (!el.sm2ButtonsRow) return;
 
-    const intervals = SM2Engine.getIntervalPreviews(card);
+    const fallback = SM2Engine.getIntervalPreviews(card);
+    const intervals = {
+      again: backendOptions?.[1]?.text ? { days: backendOptions[1].intervalDays, text: backendOptions[1].text } : fallback.again,
+      hard:  backendOptions?.[3]?.text ? { days: backendOptions[3].intervalDays, text: backendOptions[3].text } : fallback.hard,
+      good:  backendOptions?.[4]?.text ? { days: backendOptions[4].intervalDays, text: backendOptions[4].text } : fallback.good,
+      easy:  backendOptions?.[5]?.text ? { days: backendOptions[5].intervalDays, text: backendOptions[5].text } : fallback.easy
+    };
 
     el.sm2ButtonsRow.innerHTML = `
       <button type="button" class="btn-sm2 sm2-again" data-score="1" title="Incorrect: Reset card to beginning">
@@ -382,6 +388,7 @@
     el.btnCheckAndFlip.innerHTML = '<span>Evaluating with AI...</span><span class="spinner-inline">⏳</span>';
 
     let evaluation = null;
+    let backendSm2Options = null;
     let gradeError = '';
 
     try {
@@ -402,6 +409,7 @@
       const data = await response.json().catch(() => ({}));
       if (response.ok && data && data.evaluation) {
         evaluation = data.evaluation;
+        backendSm2Options = data.sm2Options || null;
       } else {
         gradeError = data.error || `AI grading returned HTTP ${response.status}`;
       }
@@ -421,6 +429,7 @@
     // 2. Populate Card Back Face
     card.lastTypedAnswer = typedAnswer;
     card.lastEvaluation = evaluation;
+    card.lastSm2Options = backendSm2Options;
     el.displayUserAnswer.textContent = `"${typedAnswer}"`;
     el.displayExpectedAnswer.textContent = card.expectedAnswer;
     el.displayAiCritique.textContent = evaluation.feedback;
@@ -442,7 +451,8 @@
       state.sessionStats.againCount++;
     }
 
-    // Pre-highlight recommended SM-2 button
+    // Render backend-synchronized SM-2 intervals and pre-highlight recommended button
+    renderSm2Buttons(card, backendSm2Options);
     const recommendedScore = evaluation.sm2_quality;
     el.sm2ButtonsRow.querySelectorAll('.btn-sm2').forEach(btn => {
       const s = parseInt(btn.getAttribute('data-score'), 10);
@@ -470,8 +480,24 @@
     state.isSavingReview = true;
     el.sm2ButtonsRow?.querySelectorAll('.btn-sm2').forEach(btn => { btn.disabled = true; });
 
-    // Apply SM-2 algorithm update
-    SM2Engine.applyReview(card, qualityScore);
+    // Apply backend-calculated SM-2 outcome when available, else SM2Engine (matching math)
+    const precomputed = card.lastSm2Options?.[qualityScore];
+    if (precomputed) {
+      card.easinessFactor = precomputed.easinessFactor;
+      card.repetitions = precomputed.repetitions;
+      card.intervalDays = precomputed.intervalDays;
+      card.nextReviewDate = precomputed.nextReviewDate;
+      card.lastReviewedDate = SM2Engine.getTodayString();
+      if (!Array.isArray(card.history)) card.history = [];
+      card.history.push({
+        date: SM2Engine.getTodayString(),
+        score: qualityScore,
+        ef: precomputed.easinessFactor,
+        interval: precomputed.intervalDays
+      });
+    } else {
+      SM2Engine.applyReview(card, qualityScore);
+    }
     state.sessionRated[state.currentIndex] = true;
     state.sessionStats.reviewedCount++;
 
@@ -520,8 +546,12 @@
 
     // Move to next card
     if (state.activeFilter === 'due') {
-      // Re-filter due cards (this card is now scheduled for its next review date)
+      const prevIdx = state.currentIndex;
+      // Re-filter due cards (cards with interval >= 1 day move to future date; Again stays due today)
       refreshActiveCards();
+      if (qualityScore < 3 && state.activeCards.length > 1) {
+        state.currentIndex = (prevIdx + 1) % state.activeCards.length;
+      }
       renderCurrentCard();
     } else {
       // In "All Cards" mode, advance to next index or show completion

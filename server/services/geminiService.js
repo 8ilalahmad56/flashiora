@@ -96,37 +96,94 @@ function assertReadableInput(text, contextLabel = 'document') {
 // ===================================================================
 // SUPERMEMO SM-2 INTERVAL ENGINE
 // ===================================================================
-export function calculateSM2({ easinessFactor = 2.5, repetitions = 0, intervalDays = 0, qualityScore }) {
-  const ef = Number(easinessFactor) || 2.5;
-  let newRepetitions = Number(repetitions) || 0;
-  let newInterval = Number(intervalDays) || 0;
-  const q = Number(qualityScore) ?? 4;
+function formatLocalYmd(date) {
+  const d = new Date(date);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
-  let newEF = ef + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02));
+function formatSM2IntervalText(days, score) {
+  if (score < 3) return '< 10m (today)';
+  if (days === 1) return '1 day';
+  if (days < 30) return `${days} days`;
+  const months = Math.round(days / 30);
+  return `${months} mo`;
+}
+
+export function calculateSM2({ easinessFactor = 2.5, repetitions = 0, intervalDays = 0, qualityScore }) {
+  const q = Math.max(0, Math.min(5, Number(qualityScore) ?? 4));
+  const currentEf = Number(easinessFactor) || 2.5;
+  const n = Math.max(0, Number(repetitions) || 0);
+  const prevInterval = Math.max(0, Number(intervalDays) || 0);
+
+  let newEF = currentEf + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02));
   if (newEF < 1.3) newEF = 1.3;
+  newEF = parseFloat(newEF.toFixed(2));
+
+  let newRepetitions = 0;
+  let newInterval = 0;
 
   if (q < 3) {
     newRepetitions = 0;
-    newInterval = 1;
+    newInterval = 0;
   } else {
-    if (newRepetitions === 0) {
-      newInterval = 1;
-    } else if (newRepetitions === 1) {
-      newInterval = 6;
+    const goodEF = Math.max(1.3, currentEf);
+    let goodInt;
+    if (n === 0) {
+      goodInt = 2;
+    } else if (n === 1) {
+      goodInt = Math.max(prevInterval + 2, 6);
     } else {
-      newInterval = Math.round(newInterval * newEF);
+      goodInt = Math.max(prevInterval + 1, Math.round(prevInterval * goodEF));
     }
-    newRepetitions += 1;
+
+    if (q === 3) {
+      if (n === 0) {
+        newInterval = 1;
+      } else if (n === 1) {
+        newInterval = Math.min(goodInt - 1, Math.max(prevInterval + 1, Math.round(goodInt * 0.65)));
+      } else {
+        const hardFactor = Math.max(1.2, Math.min(1.5, newEF * 0.6));
+        newInterval = Math.min(goodInt - 1, Math.max(prevInterval + 1, Math.round(prevInterval * hardFactor)));
+      }
+    } else if (q >= 5) {
+      if (n === 0) {
+        newInterval = 4;
+      } else if (n === 1) {
+        newInterval = Math.max(goodInt + 2, Math.round(goodInt * 1.45));
+      } else {
+        newInterval = Math.max(goodInt + 1, Math.round(prevInterval * newEF * 1.3));
+      }
+    } else {
+      newInterval = goodInt;
+    }
+
+    newInterval = Math.max(1, newInterval);
+    newRepetitions = n + 1;
   }
 
   const nextReviewDate = new Date();
   nextReviewDate.setDate(nextReviewDate.getDate() + newInterval);
 
   return {
-    easinessFactor: parseFloat(newEF.toFixed(2)),
+    easinessFactor: newEF,
     repetitions: newRepetitions,
     intervalDays: newInterval,
-    nextReviewDate: nextReviewDate.toISOString().split('T')[0]
+    nextReviewDate: formatLocalYmd(nextReviewDate),
+    text: formatSM2IntervalText(newInterval, q),
+    isReset: q < 3,
+    qualityScore: q
+  };
+}
+
+export function getSM2Previews({ easinessFactor = 2.5, repetitions = 0, intervalDays = 0 }) {
+  return {
+    1: calculateSM2({ easinessFactor, repetitions, intervalDays, qualityScore: 1 }),
+    3: calculateSM2({ easinessFactor, repetitions, intervalDays, qualityScore: 3 }),
+    4: calculateSM2({ easinessFactor, repetitions, intervalDays, qualityScore: 4 }),
+    5: calculateSM2({ easinessFactor, repetitions, intervalDays, qualityScore: 5 })
   };
 }
 

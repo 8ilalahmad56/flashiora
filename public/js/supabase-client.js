@@ -674,42 +674,77 @@
   // ==============================================================
   const BattlePodiumService = {
     /**
-     * Save completed match record
+     * Save completed match record cleanly (avoiding duplicate session rows from both clients)
      */
-    async saveBattleRecord({ roomCode, subject, hostName, guestName, hostScore, guestScore, winnerName, totalRounds = 4, matchData = {} }) {
+    async saveBattleRecord({
+      roomCode,
+      subject,
+      role = 'host',
+      hostId = null,
+      guestId = null,
+      hostName,
+      guestName,
+      hostScore,
+      guestScore,
+      winnerName,
+      totalRounds = 4,
+      matchData = {}
+    }) {
       const client = assertClient();
       const userId = await getUserId();
+      if (!userId) {
+        throw new Error('Sign in to save battle records to Supabase.');
+      }
+      await ensureProfileRow(client, userId);
+
+      // Avoid duplicate battle_sessions inserts if opponent already wrote the same room_code recently
+      const cutoffIso = new Date(Date.now() - 120 * 1000).toISOString();
+      const { data: recentRows } = await client
+        .from('battle_sessions')
+        .select('id, host_id, guest_id')
+        .eq('room_code', roomCode)
+        .gte('created_at', cutoffIso)
+        .limit(1);
+
+      if (recentRows && recentRows.length > 0) {
+        return recentRows[0];
+      }
+
+      const resolvedHostId = hostId || (role === 'host' ? userId : null);
+      const resolvedGuestId = guestId || (role === 'guest' ? userId : null);
 
       const { data, error } = await client
         .from('battle_sessions')
         .insert([{
           room_code: roomCode,
           subject,
-          host_id: userId || null,
+          host_id: resolvedHostId,
+          guest_id: resolvedGuestId,
           host_name: hostName,
           guest_name: guestName,
-          host_score: hostScore,
-          guest_score: guestScore,
+          host_score: Number(hostScore) || 0,
+          guest_score: Number(guestScore) || 0,
           winner_name: winnerName,
-          total_rounds: totalRounds,
+          total_rounds: Number(totalRounds) || 4,
           match_data: matchData
         }])
         .select()
         .single();
 
-      if (error) console.warn('Could not save battle session in Supabase:', error);
+      if (error) throw error;
       return data;
     },
 
     /**
-     * Fetch dynamic global leaderboard
+     * Fetch dynamic global leaderboard ordered by total points then wins
      */
-    async getLeaderboard(limit = 20) {
+    async getLeaderboard(limit = 25) {
       const client = assertClient();
       const { data, error } = await client
         .from('leaderboard')
-        .select('*')
+        .select('user_id, username, total_points, matches_played, matches_won, win_rate, rank_title, updated_at')
         .order('total_points', { ascending: false })
+        .order('matches_won', { ascending: false })
         .limit(limit);
 
       if (error) throw error;
@@ -717,40 +752,58 @@
     },
 
     /**
-     * Update user's points and match count on the leaderboard
+     * Update authenticated user's points, wins, matches played, and win rate on leaderboard
      */
-    async updateUserPoints(pointsEarned, didWin = false) {
+    async updateUserPoints(pointsEarned, didWin = false, options = {}) {
       const client = assertClient();
       const userId = await getUserId();
-      if (!userId) return;
+      if (!userId) {
+        throw new Error('Sign in required to update leaderboard statistics.');
+      }
+      await ensureProfileRow(client, userId);
 
-      // Fetch existing entry
-      const { data: current } = await client
+      const { data: current, error: fetchErr } = await client
         .from('leaderboard')
         .select('*')
         .eq('user_id', userId)
-        .single();
+        .maybeSingle();
 
-      const newPoints = (current?.total_points || 0) + pointsEarned;
-      const newMatches = (current?.matches_played || 0) + 1;
-      const newWins = (current?.matches_won || 0) + (didWin ? 1 : 0);
+      if (fetchErr && fetchErr.code !== 'PGRST116') throw fetchErr;
+
+      const earned = Math.max(0, Math.round(Number(pointsEarned) || 0));
+      const newPoints = (Number(current?.total_points) || 0) + earned;
+      const newMatches = (Number(current?.matches_played) || 0) + 1;
+      const newWins = (Number(current?.matches_won) || 0) + (didWin ? 1 : 0);
       const newWinRate = newMatches > 0 ? Math.round((newWins / newMatches) * 100) : 0;
+      const rankTitle = newPoints >= 10000
+        ? 'Grandmaster'
+        : newPoints >= 5000
+          ? 'Champion'
+          : newPoints >= 2000
+            ? 'Scholar'
+            : 'Contender';
+
+      const resolvedName = (options.playerName && String(options.playerName).trim())
+        || current?.username
+        || window.FlashioraAuth?.getUser()?.name
+        || 'Scholar';
 
       const { data, error } = await client
         .from('leaderboard')
         .upsert({
           user_id: userId,
-          username: current?.username || window.FlashioraAuth?.getUser()?.name || 'Player',
+          username: resolvedName,
           total_points: newPoints,
           matches_played: newMatches,
           matches_won: newWins,
           win_rate: newWinRate,
+          rank_title: rankTitle,
           updated_at: new Date().toISOString()
-        })
+        }, { onConflict: 'user_id' })
         .select()
         .single();
 
-      if (error) console.warn('Could not update leaderboard entry:', error);
+      if (error) throw error;
       return data;
     }
   };
@@ -763,6 +816,7 @@
     init,
     onReady,
     getClient,
+    getUserId,
     isReady: () => isReady && Boolean(supabase),
     Auth: AuthService,
     ExpOutput: ExpOutputService,
