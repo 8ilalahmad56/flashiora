@@ -46,7 +46,7 @@
     <div class="container">
       <div class="reader-container">
         
-        <!-- Controls Bar: Document Source, Language & Explanation Style Pickers -->
+        <!-- Controls Bar: Document Source & Language Pickers -->
         <div class="reader-controls-card">
           
           <!-- Source Document -->
@@ -60,17 +60,6 @@
             </select>
           </div>
 
-          <!-- Topic Focus Selector -->
-          <div class="selector-group">
-            <label for="topic-select" class="selector-label">
-              <span>🎯</span>
-              <span>Topic:</span>
-            </label>
-            <select id="topic-select" class="custom-select">
-              <option value="">All Topics (Full Overview)</option>
-            </select>
-          </div>
-
           <!-- Language Picker Dropdown -->
           <div class="selector-group">
             <label for="language-select" class="selector-label">
@@ -80,20 +69,6 @@
             <select id="language-select" class="custom-select">
               <option value="en" selected>English</option>
               <option value="ur">Roman Urdu</option>
-            </select>
-          </div>
-
-          <!-- Explanation Style Selector -->
-          <div class="selector-group">
-            <label for="style-select" class="selector-label">
-              <span>📖</span>
-              <span>Explanation Style:</span>
-            </label>
-            <select id="style-select" class="custom-select">
-              <option value="eli5">Explain Like I'm 5 (Simple Analogies)</option>
-              <option value="summary">Executive Summary (Core Takeaways)</option>
-              <option value="cheat">Exam Revision Cheat Sheet (High-Yield Terms)</option>
-              <option value="detailed">Detailed Chapter Breakdown</option>
             </select>
           </div>
 
@@ -112,7 +87,6 @@
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; border-bottom: 1px solid var(--border-color); padding-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
               <div style="display: flex; align-items: center; gap: 0.5rem;">
                 <span id="doc-title-badge" class="badge badge-primary">No Document Selected</span>
-                <span id="reading-mode-badge" class="badge badge-secondary">ELI5 Mode</span>
               </div>
 
               <!-- Action Bar (Speech, Copy & Supabase Cloud Save/History) -->
@@ -152,17 +126,17 @@
             <div class="quick-chips-container">
               <span class="quick-chips-label">Quick Prompts:</span>
               <div class="quick-chips-row">
-                <button type="button" class="chip-btn" data-ask="Summarize the main points of this document.">Key Summary 📝</button>
-                <button type="button" class="chip-btn" data-ask="Roman Urdu mein is document ko asaan alfaaz mein samjhayein.">Roman Urdu Explanation 🌐</button>
-                <button type="button" class="chip-btn" data-ask="What are the most important exam concepts in this document?">Exam Concepts 🎯</button>
-                <button type="button" class="chip-btn" data-ask="Exam trap se kaise bachein? Roman Urdu mein batayein.">Exam Trap ⚠️</button>
+                <button type="button" class="chip-btn" data-lang="en" data-ask="Summarize the main points of this document.">Key Summary 📝</button>
+                <button type="button" class="chip-btn" data-lang="ur" data-ask="Is document ko natural Roman Urdu mein asaan alfaaz mein samjhayein.">Roman Urdu Explanation 🌐</button>
+                <button type="button" class="chip-btn" data-lang="en" data-ask="What are the most important exam concepts in this document?">Exam Concepts 🎯</button>
+                <button type="button" class="chip-btn" data-lang="ur" data-ask="Is topic ke exam traps aur common galtiyan Roman Urdu mein samjhayein.">Exam Trap ⚠️</button>
               </div>
             </div>
 
             <!-- Messages Area -->
             <div id="chat-messages" class="chat-messages-container">
               <div class="chat-bubble ai">
-                Hello <span class="user-greeting-name">Scholar</span>! Ask me anything about this document in <strong>English</strong> or <strong>Roman Urdu</strong>, and I'll explain it from your notes in real time.
+                Hi <span class="user-greeting-name">Scholar</span>! Ask anything about this document in <strong>English</strong> or <strong>Roman Urdu</strong>.
               </div>
             </div>
 
@@ -172,7 +146,7 @@
                 type="text" 
                 id="chat-input" 
                 class="chat-input-field" 
-                placeholder="Ask in English or Roman Urdu (e.g. ATP ka function kya hai?)..." 
+                placeholder="Ask in English or Roman Urdu..." 
                 required
               >
               <button type="submit" class="btn btn-primary btn-sm">

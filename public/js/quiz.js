@@ -474,6 +474,7 @@
     el.supabaseSaveStatus.style.color = 'var(--primary-color)';
 
     try {
+      const selectedDeckId = (el.topicSelect && el.topicSelect.value) ? el.topicSelect.value : (state.selectedTopic || null);
       const topicText = el.topicSelect?.options[el.topicSelect.selectedIndex]?.text || 'General Quiz';
       const questionsPayload = state.activeQuestions.map((q, idx) => ({
         question: q.question,
@@ -485,7 +486,8 @@
       }));
 
       await window.FlashioraSupabase.ResultCard.saveResultCard({
-        quizTitle: `${topicText} (${state.selectedQuantity} Qs)`,
+        deckId: selectedDeckId,
+        quizTitle: `${topicText} (${total} Qs)`,
         totalQuestions: total,
         score: correctCount,
         percentage: successRate,
@@ -494,7 +496,8 @@
         questionsPayload
       });
 
-      el.supabaseSaveStatus.textContent = '☁️ Result Card Saved to Supabase Cloud ✅';
+      localStorage.setItem('flashiora_last_quiz_sync', String(Date.now()));
+      el.supabaseSaveStatus.textContent = '☁️ Result Card Saved & Quiz Mastery Updated ✅';
       el.supabaseSaveStatus.style.background = 'rgba(16, 185, 129, 0.15)';
       el.supabaseSaveStatus.style.color = '#10b981';
     } catch (err) {

@@ -405,6 +405,10 @@ Write a clear, structured, student-friendly HTML explanation now.`;
     throw new Error('Gemini returned an incomplete explanation. Please try again.');
   }
 
+  if (isUrdu && /[\u0600-\u06FF]/.test(plainText)) {
+    throw new Error('AI returned Arabic/Urdu script instead of Roman Urdu. Please retry.');
+  }
+
   if (isCopiedFromSource(plainText.slice(0, 350), contextText)) {
     throw new Error('AI response closely mirrored raw source text instead of synthesizing an explanation. Please retry.');
   }
@@ -416,6 +420,15 @@ Write a clear, structured, student-friendly HTML explanation now.`;
 // ===================================================================
 // 4. TOPIC-RELEVANT DOCUMENT Q&A
 // ===================================================================
+function wantsRomanUrdu(language, questionText) {
+  if (language === 'ur') return true;
+  return /\b(roman\s*urdu|urdu\s*mein|samjha(?:yein|o|en)|batayein|batao|asaan\s*alfaaz|kya\s*hai|kaise\s*hota|ka\s*matlab)\b/i.test(questionText || '');
+}
+
+function isWholeDocSummaryPrompt(questionText) {
+  return /\b(main\s*points|summarize|overview|is\s*document\s*ko|poora\s*document|asam?\s*alfaaz|roman\s*urdu\s*mein\s*is\s*document)\b/i.test(questionText || '');
+}
+
 export async function answerDocumentQuestion({ question, documentText, language = 'en' }) {
   assertReadableInput(documentText, 'uploaded document');
   const cleanQuestion = (question || '').trim();
@@ -423,23 +436,26 @@ export async function answerDocumentQuestion({ question, documentText, language 
     throw new Error('Please enter a question about your document.');
   }
 
-  const isUrdu = (language === 'ur');
-  const contextText = selectRelevantContext(documentText, { query: cleanQuestion, maxChars: 12000 });
+  const isUrdu = wantsRomanUrdu(language, cleanQuestion);
+  const effectiveLang = isUrdu ? 'ur' : 'en';
+  const contextText = isWholeDocSummaryPrompt(cleanQuestion)
+    ? selectRelevantContext(documentText, { maxChars: 13000 })
+    : selectRelevantContext(documentText, { query: cleanQuestion, maxChars: 12000 });
 
-  const cacheKey = makeCacheKey('ask', { question: cleanQuestion, language, contextText });
+  const cacheKey = makeCacheKey('ask', { question: cleanQuestion, language: effectiveLang, contextText });
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
   const langDirective = isUrdu
-    ? 'Roman Urdu (Urdu written strictly in the English Latin alphabet; keep technical terms in English; NEVER use Arabic/Nastaliq script)'
+    ? 'natural Roman Urdu written STRICTLY in English (Latin) alphabets (for example: "Is document mein bataya gaya hai ke..."). STRICT RULES: (a) NEVER use Urdu/Arabic/Persian script. (b) Do NOT write full English explanatory sentences — keep the grammar and explanation purely in natural Roman Urdu, preserving only necessary technical terms (like Class, Object, ATP, Array, Compiler) inside Roman Urdu sentences.'
     : 'clear, student-friendly English';
 
   const systemInstruction = `You are a knowledgeable, supportive tutor answering a student's question from their uploaded study material.
 Rules:
-1. Answer in ${langDirective}.
+1. Answer strictly in ${langDirective}.
 2. Explain the concept clearly in your own words (with a short example if helpful) instead of quoting raw lines verbatim.
 3. Base your answer strictly on the provided source material. If the material does not cover the asked topic, state that clearly and honestly instead of guessing.
-4. Keep your answer focused, accurate, and concise (under 180 words).`;
+4. Keep your answer well-structured, accurate, and easy for a student to understand (under 240 words).`;
 
   const prompt = `Relevant Study Material:
 """
@@ -448,18 +464,32 @@ ${contextText}
 
 Student Question: "${cleanQuestion}"
 
-Provide a clear educational answer in ${langDirective}:`;
+Write a clear, helpful educational response in ${langDirective}:`;
 
-  const answer = (await callGemini({
+  let answer = (await callGemini({
     systemInstruction,
     prompt,
     expectJson: false,
     temperature: 0.35,
-    maxOutputTokens: 1024
+    maxOutputTokens: 1500
   })).trim();
+
+  // Retry once if Roman Urdu was requested but Gemini output Urdu/Arabic script
+  if (isUrdu && /[\u0600-\u06FF]/.test(answer)) {
+    answer = (await callGemini({
+      systemInstruction: 'Convert and rewrite the explanation into pure Roman Urdu using ONLY English Latin letters (a-z). Zero Arabic or Urdu script. Keep technical terms in English.',
+      prompt: `Rewrite this strictly in natural Roman Urdu (English letters only):\n\n${answer}`,
+      expectJson: false,
+      temperature: 0.25,
+      maxOutputTokens: 1500
+    })).trim();
+  }
 
   if (answer.length < 15) {
     throw new Error('Gemini returned an empty answer. Please try again.');
+  }
+  if (isUrdu && /[\u0600-\u06FF]/.test(answer)) {
+    throw new Error('AI response included non-Latin Urdu script. Please try again.');
   }
 
   setCached(cacheKey, answer);

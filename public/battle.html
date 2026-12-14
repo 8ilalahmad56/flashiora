@@ -50,11 +50,11 @@
              STAGE 1: LOBBY & ROOM CODE SETUP
              ============================================================== -->
         <section id="battle-lobby-stage">
-          <div style="text-align: center; margin-bottom: 2rem;">
-            <h1 style="font-size: 2.25rem; margin-bottom: 0.5rem;">⚔️ 1v1 Real-Time Quiz Arena</h1>
-            <p style="margin-bottom: 1rem;">Challenge a classmate on your uploaded study notes. Speed and accuracy determine the winner!</p>
-            <button id="btn-view-leaderboard" class="btn btn-outline" style="border-radius: 999px; padding: 0.45rem 1.25rem; font-weight: 600;">
-              🏆 View Global Leaderboard
+          <div style="text-align: center; margin-bottom: 1.5rem;">
+            <h1 style="margin-bottom: 0.45rem;">⚔️ 1v1 Quiz Arena</h1>
+            <p style="margin-bottom: 0.9rem;">Challenge a classmate in real time. Speed and accuracy win.</p>
+            <button id="btn-view-leaderboard" class="btn btn-outline" style="border-radius: 999px; padding: 0.45rem 1.15rem; font-weight: 600;">
+              🏆 Leaderboard
             </button>
           </div>
 
@@ -63,8 +63,8 @@
             <!-- Card 1: Host Room -->
             <div class="setup-card">
               <div class="setup-icon">👑</div>
-              <h3>Create a Battle Room</h3>
-              <p>Generate a shared 6-character room code from your study deck and invite a friend.</p>
+              <h3>Create Battle Room</h3>
+              <p>Generate a 6-character code and invite a friend.</p>
               
               <!-- Polished Config Panel: Host Name & Subject Deck -->
               <div class="battle-config-panel">
@@ -115,8 +115,8 @@
             <!-- Card 2: Join Room -->
             <div class="setup-card">
               <div class="setup-icon" style="background: rgba(236, 72, 153, 0.15); color: var(--accent-pink);">🎮</div>
-              <h3>Join Friend's Room</h3>
-              <p>Did your classmate send you a code? Enter their 6-character room code below.</p>
+              <h3>Join Room</h3>
+              <p>Enter your classmate's 6-character code below.</p>
 
               <!-- Polished Config Panel: Guest Name & Code Input -->
               <div class="battle-config-panel">
@@ -205,12 +205,12 @@
 
           <!-- Active Question Card -->
           <div class="card battle-question-card" style="padding: 2.25rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
               <span id="round-progress-badge" class="badge badge-primary">Round 1 of 4</span>
-              <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: 600;">Speed Multiplier: Active ⚡</span>
+              <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: 600;">Speed Bonus ⚡</span>
             </div>
 
-            <h2 id="battle-question-text" style="font-size: 1.35rem; line-height: 1.5; margin-bottom: 1.75rem;">
+            <h2 id="battle-question-text" style="font-size: 1.25rem; line-height: 1.45; margin-bottom: 1.35rem;">
               Loading question...
             </h2>
 
@@ -220,11 +220,11 @@
             </div>
 
             <!-- Round Feedback Notice -->
-            <div id="round-feedback-notice" class="round-feedback-notice" style="display: none; margin-top: 1.5rem;"></div>
+            <div id="round-feedback-notice" class="round-feedback-notice" style="display: none; margin-top: 1.25rem;"></div>
 
             <!-- Keyboard shortcut indicator -->
-            <div style="display: flex; justify-content: center; margin-top: 1.25rem;">
-              <span class="badge badge-secondary" style="font-size: 0.8rem; font-weight: 600;">⌨️ Keyboard Shortcuts: Press <strong>1-4</strong> or <strong>A-D</strong> to choose option</span>
+            <div class="desktop-only-hint" style="display: flex; justify-content: center; margin-top: 1.15rem;">
+              <span class="badge badge-secondary" style="font-size: 0.8rem; font-weight: 600;">⌨️ Shortcuts: <strong>1-4</strong> or <strong>A-D</strong></span>
             </div>
           </div>
 
@@ -263,10 +263,10 @@
           </div>
 
           <!-- Detailed Question Review Section -->
-          <div style="width: 100%; text-align: left; margin-top: 1.5rem;">
-            <h3 style="font-size: 1.2rem; margin-bottom: 1rem; display: flex; align-items: center; gap: 0.5rem;">
+          <div style="width: 100%; text-align: left; margin-top: 1.25rem;">
+            <h3 style="font-size: 1.15rem; margin-bottom: 0.9rem; display: flex; align-items: center; gap: 0.5rem;">
               <span>📋</span>
-              <span>Detailed Question Review & Remedial Breakdown</span>
+              <span>Question Review</span>
             </h3>
             <div id="podium-review-list" class="podium-review-list">
               <!-- Rendered dynamically by battle.js -->
@@ -274,10 +274,10 @@
           </div>
 
           <!-- Actions -->
-          <div style="display: flex; gap: 1rem; margin-top: 1.5rem; flex-wrap: wrap; justify-content: center;">
-            <button id="btn-play-rematch" class="btn btn-primary btn-lg">Play Rematch ⚔️</button>
+          <div style="display: flex; gap: 0.75rem; margin-top: 1.25rem; flex-wrap: wrap; justify-content: center;">
+            <button id="btn-play-rematch" class="btn btn-primary btn-lg">Rematch ⚔️</button>
             <button id="btn-podium-leaderboard" class="btn btn-outline btn-lg">🏆 Leaderboard</button>
-            <a href="index.html" class="btn btn-outline btn-lg">Back to Dashboard</a>
+            <a href="index.html" class="btn btn-outline btn-lg">Dashboard</a>
           </div>
         </section>
 
@@ -286,17 +286,17 @@
   </main>
 
   <!-- Global Leaderboard Modal (Supabase BattlePodium) -->
-  <div id="leaderboard-modal" class="modal-backdrop" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(4px); z-index: 1000; align-items: center; justify-content: center; padding: 1.5rem;">
-    <div class="card" style="width: 100%; max-width: 650px; max-height: 85vh; display: flex; flex-direction: column; padding: 1.75rem; border-radius: 16px; background: var(--bg-surface); box-shadow: 0 20px 40px rgba(0,0,0,0.3);">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
-        <div style="display: flex; align-items: center; gap: 0.6rem;">
-          <span style="font-size: 1.5rem;">🏆</span>
-          <h3 style="margin: 0; font-size: 1.35rem;">Global Quiz Arena Leaderboard</h3>
+  <div id="leaderboard-modal" class="modal-backdrop" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(4px); z-index: 1000; align-items: center; justify-content: center; padding: 1rem;">
+    <div class="card" style="width: 100%; max-width: 650px; max-height: 85vh; display: flex; flex-direction: column; padding: 1.35rem; border-radius: 16px; background: var(--bg-surface); box-shadow: 0 20px 40px rgba(0,0,0,0.3);">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem;">
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+          <span style="font-size: 1.35rem;">🏆</span>
+          <h3 style="margin: 0; font-size: 1.2rem;">Leaderboard</h3>
         </div>
         <button id="btn-close-leaderboard" class="btn btn-outline btn-sm" style="border-radius: 50%; width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center;">✕</button>
       </div>
       <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1rem;">
-        Top players ranked by battle victories and accuracy points, stored live in Supabase Cloud.
+        Top players ranked by wins and accuracy.
       </p>
       <div id="leaderboard-table-container" style="flex: 1; overflow-y: auto; padding-right: 0.25rem;">
         <!-- Populated dynamically by battle.js -->

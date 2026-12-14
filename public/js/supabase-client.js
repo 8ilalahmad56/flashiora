@@ -139,16 +139,54 @@
   }
 
   /**
-   * Helper: Get current user ID (Supabase Auth user or local auth profile)
+   * Local YYYY-MM-DD date string (matches SM2Engine.getTodayString timezone)
+   */
+  function getLocalDateString(date = new Date()) {
+    const d = new Date(date);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  /**
+   * Helper: Get current authenticated user ID reliably via active session first
    */
   async function getUserId() {
     if (supabase) {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user?.id) return user.id;
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user?.id) return session.user.id;
+      } catch (e) {
+        // Fallback to getUser
+      }
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user?.id) return user.id;
+      } catch (e) {
+        // Fallback to local profile
+      }
     }
     const local = window.FlashioraAuth?.getUser();
     if (local?.id) return local.id;
     return null;
+  }
+
+  /**
+   * Ensure a profiles row exists before inserting foreign-keyed rows
+   */
+  async function ensureProfileRow(client, userId) {
+    if (!client || !userId) return;
+    try {
+      const localUser = window.FlashioraAuth?.getUser();
+      await client.from('profiles').upsert({
+        id: userId,
+        username: localUser?.name || 'Scholar',
+        email: localUser?.email || ''
+      }, { onConflict: 'id' });
+    } catch (e) {
+      // Non-fatal if profile already exists
+    }
   }
 
   // ==============================================================
@@ -215,6 +253,12 @@
 
     async getUser() {
       if (!supabase) return null;
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) return session.user;
+      } catch (e) {
+        // Fallback to getUser
+      }
       const { data: { user } } = await supabase.auth.getUser();
       return user;
     }
@@ -320,11 +364,13 @@
       const userId = await getUserId();
       if (!userId) throw new Error('User must be signed in to save quiz results.');
 
+      await ensureProfileRow(client, userId);
+
       const { data, error } = await client
         .from('result_cards')
         .insert([{
           user_id: userId,
-          deck_id: deckId,
+          deck_id: deckId || null,
           quiz_title: quizTitle,
           total_questions: totalQuestions,
           score,
@@ -337,6 +383,18 @@
         .single();
 
       if (error) throw error;
+
+      // Keep learning_progress activity timestamp synced
+      try {
+        await client.from('learning_progress').upsert({
+          user_id: userId,
+          last_activity_date: getLocalDateString(),
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'user_id' });
+      } catch (lpErr) {
+        // Non-critical
+      }
+
       return data;
     },
 
@@ -487,7 +545,7 @@
       }
 
       if (filter === 'due') {
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = getLocalDateString();
         query = query.lte('next_review_date', todayStr);
       }
 
@@ -515,7 +573,7 @@
           easiness_factor: 2.50,
           repetitions: 0,
           interval_days: 0,
-          next_review_date: new Date().toISOString().split('T')[0]
+          next_review_date: getLocalDateString()
         }])
         .select()
         .single();
@@ -525,12 +583,14 @@
     },
 
     /**
-     * Save SM-2 review progress update
+     * Save SM-2 review progress update & sync learning_progress
      */
-    async saveCardReview({ cardId, qualityScore, semanticScore, grade, feedback, easinessFactor, repetitions, intervalDays, nextReviewDate }) {
+    async saveCardReview({ cardId, userAnswer = '', qualityScore, semanticScore, grade, feedback, easinessFactor, repetitions, intervalDays, nextReviewDate }) {
       const client = assertClient();
       const userId = await getUserId();
       if (!userId) throw new Error('User must be signed in to record review progress.');
+
+      const todayStr = getLocalDateString();
 
       // 1. Update card row in flashcards table
       const { data: updatedCard, error: cardError } = await client
@@ -540,7 +600,7 @@
           repetitions: repetitions,
           interval_days: intervalDays,
           next_review_date: nextReviewDate,
-          last_reviewed_date: new Date().toISOString().split('T')[0],
+          last_reviewed_date: todayStr,
           updated_at: new Date().toISOString()
         })
         .eq('id', cardId)
@@ -556,6 +616,7 @@
         .insert([{
           card_id: cardId,
           user_id: userId,
+          user_answer: userAnswer || '',
           quality_score: qualityScore,
           semantic_score: semanticScore,
           grade: grade,
@@ -563,6 +624,28 @@
         }]);
 
       if (histError) console.warn('Could not record review history:', histError);
+
+      // 3. Synchronize learning_progress aggregate metrics
+      try {
+        const [{ data: allCards }, { count: reviewCount }] = await Promise.all([
+          client.from('flashcards').select('repetitions, next_review_date').eq('user_id', userId),
+          client.from('review_history').select('id', { count: 'exact', head: true }).eq('user_id', userId)
+        ]);
+
+        const masteredCount = (allCards || []).filter(c => (c.repetitions || 0) >= 2).length;
+        const dueTodayCount = (allCards || []).filter(c => !c.next_review_date || c.next_review_date <= todayStr).length;
+
+        await client.from('learning_progress').upsert({
+          user_id: userId,
+          cards_mastered: masteredCount,
+          cards_due_today: dueTodayCount,
+          total_reviews: reviewCount || 0,
+          last_activity_date: todayStr,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'user_id' });
+      } catch (lpErr) {
+        console.warn('Could not sync learning_progress:', lpErr);
+      }
 
       return updatedCard;
     },

@@ -284,13 +284,13 @@
               </div>
               <p class="streak-sub">
                 ${stats.isActiveToday
-                  ? '✅ <strong>Active Today!</strong> Streak safely preserved.'
-                  : '⚠️ <strong>Study today</strong> to start or maintain your streak!'}
+                  ? '✅ <strong>Active today.</strong> Streak kept.'
+                  : '⚠️ <strong>Study today</strong> to keep your streak.'}
               </p>
             </div>
           </div>
 
-          <!-- View Controls: Week / Month / Tomorrow & Upcoming -->
+          <!-- View Controls: Week / Month / Upcoming -->
           <div class="streak-scope-picker" role="tablist" aria-label="Activity Timeframe">
             <button type="button" class="scope-btn ${currentScope === 'week' ? 'active' : ''}" data-set-scope="week">
               This Week
@@ -299,7 +299,7 @@
               ${monthName}
             </button>
             <button type="button" class="scope-btn ${currentScope === 'upcoming' ? 'active' : ''}" data-set-scope="upcoming">
-              Tomorrow &amp; Ahead
+              Upcoming
             </button>
           </div>
         </div>
@@ -366,11 +366,11 @@
         <div class="streak-legend">
           <div class="legend-item">
             <span class="legend-swatch box-active">✓</span>
-            <span>Active Day (Green)</span>
+            <span>Active</span>
           </div>
           <div class="legend-item">
             <span class="legend-swatch box-inactive"></span>
-            <span>Inactive Day (White)</span>
+            <span>Inactive</span>
           </div>
           <div class="legend-item">
             <span class="legend-swatch is-today-ring"></span>
@@ -378,7 +378,7 @@
           </div>
           <div class="legend-item">
             <span class="legend-swatch box-tomorrow"></span>
-            <span>Tomorrow (Upcoming Target)</span>
+            <span>Tomorrow</span>
           </div>
         </div>
       </div>

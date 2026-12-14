@@ -140,7 +140,7 @@
           menu.title = 'Sign In / Sign Up';
           menu.onclick = null;
           menu.innerHTML = `
-            <span class="btn btn-primary btn-sm" style="padding: 0.35rem 0.85rem; font-size: 0.85rem;">Sign In / Sign Up</span>
+            <span class="btn btn-primary btn-sm" style="padding: 0.32rem 0.75rem; font-size: 0.82rem;">Sign In</span>
           `;
         }
       });

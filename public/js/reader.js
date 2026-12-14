@@ -10,12 +10,10 @@
 
   // Dynamically populated from user's uploaded documents in Supabase
   let DOCUMENTS = {};
-  const TOPIC_CACHE = {}; // docId -> [{ topic, summary }]
 
   // State
   const state = {
     selectedDocKey: null,
-    selectedTopic: '',
     selectedLanguage: 'en',
     selectedStyle: 'eli5',
     isExplaining: false,
@@ -28,13 +26,10 @@
 
   function initElements() {
     el.docSelect = document.getElementById('document-source-select');
-    el.topicSelect = document.getElementById('topic-select');
     el.langSelect = document.getElementById('language-select');
-    el.styleSelect = document.getElementById('style-select');
     el.btnUpdateExplanation = document.getElementById('btn-re-explain');
 
     el.docTitleBadge = document.getElementById('doc-title-badge');
-    el.readingModeBadge = document.getElementById('reading-mode-badge');
     el.contentArea = document.getElementById('explanation-content-area');
 
     el.chatForm = document.getElementById('chat-form');
@@ -87,63 +82,10 @@
         el.docSelect.value = state.selectedDocKey;
       }
     }
-
-    await loadDocumentTopics(state.selectedDocKey);
   }
 
   function getActiveDoc() {
     return state.selectedDocKey ? DOCUMENTS[state.selectedDocKey] : null;
-  }
-
-  /**
-   * Populate Topic Focus dropdown using Gemini topic identification (cached per doc)
-   */
-  async function loadDocumentTopics(docKey) {
-    if (!el.topicSelect) return;
-    const doc = docKey ? DOCUMENTS[docKey] : null;
-    if (!doc || !doc.text || doc.text.trim().length < 40) {
-      el.topicSelect.innerHTML = '<option value="">All Topics (Full Overview)</option>';
-      state.selectedTopic = '';
-      return;
-    }
-
-    if (TOPIC_CACHE[docKey]) {
-      renderTopicOptions(TOPIC_CACHE[docKey]);
-      return;
-    }
-
-    el.topicSelect.innerHTML = '<option value="">All Topics (Detecting key topics...)</option>';
-    try {
-      const res = await fetch('/api/reader/topics', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: doc.text, title: doc.title })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success && Array.isArray(data.topics)) {
-        TOPIC_CACHE[docKey] = data.topics;
-        if (state.selectedDocKey === docKey) {
-          renderTopicOptions(data.topics);
-        }
-        return;
-      }
-    } catch (err) {
-      console.warn('Could not load document topics:', err);
-    }
-
-    el.topicSelect.innerHTML = '<option value="">All Topics (Full Overview)</option>';
-    state.selectedTopic = '';
-  }
-
-  function renderTopicOptions(topics) {
-    if (!el.topicSelect) return;
-    const optionsHtml = ['<option value="">All Topics (Full Overview)</option>'];
-    topics.forEach(t => {
-      const safeTopic = t.topic.replace(/"/g, '&quot;');
-      optionsHtml.push(`<option value="${safeTopic}" title="${(t.summary || '').replace(/"/g, '&quot;')}">${t.topic}</option>`);
-    });
-    el.topicSelect.innerHTML = optionsHtml.join('');
-    state.selectedTopic = '';
   }
 
   function renderExplanationError(errorMessage) {
@@ -188,23 +130,17 @@
 
     state.isExplaining = true;
     const lang = el.langSelect ? el.langSelect.value : state.selectedLanguage;
-    const style = el.styleSelect ? el.styleSelect.value : state.selectedStyle;
-    const topic = el.topicSelect ? el.topicSelect.value : state.selectedTopic;
+    const style = state.selectedStyle || 'eli5';
 
     state.selectedLanguage = lang;
-    state.selectedStyle = style;
-    state.selectedTopic = topic;
 
-    // Update Badges
-    if (el.docTitleBadge) el.docTitleBadge.textContent = topic ? `${doc.title} · ${topic}` : doc.title;
-    if (el.readingModeBadge) {
-      const styleName = el.styleSelect.options[el.styleSelect.selectedIndex]?.text || style;
-      el.readingModeBadge.textContent = styleName.split('(')[0].trim();
-    }
+    // Update Badge
+    if (el.docTitleBadge) el.docTitleBadge.textContent = doc.title;
 
     // Button loading
+    const langLabel = el.langSelect?.options[el.langSelect.selectedIndex]?.text?.split(' ')[0] || 'AI';
     el.btnUpdateExplanation.disabled = true;
-    el.btnUpdateExplanation.innerHTML = `<span>Synthesizing in ${el.langSelect.options[el.langSelect.selectedIndex].text.split(' ')[0]}...</span><span class="spinner-inline">⏳</span>`;
+    el.btnUpdateExplanation.innerHTML = `<span>Synthesizing in ${langLabel}...</span><span class="spinner-inline">⏳</span>`;
 
     // Render animated skeleton
     el.contentArea.innerHTML = `
@@ -226,8 +162,7 @@
           text: doc.text,
           title: doc.title,
           language: lang,
-          style: style,
-          topic: topic
+          style: style
         })
       });
 
@@ -282,11 +217,24 @@
   }
 
   /**
+   * Detect whether a user prompt explicitly requests Roman Urdu
+   */
+  function detectQuestionLanguage(questionText, explicitLang = null) {
+    if (explicitLang === 'ur' || explicitLang === 'en') return explicitLang;
+    if (/\b(roman\s*urdu|urdu\s*mein|samjha(?:yein|o|en)|batayein|batao|asaan\s*alfaaz|kya\s*hai|kaise\s*hota|ka\s*matlab)\b/i.test(questionText || '')) {
+      return 'ur';
+    }
+    return el.langSelect ? el.langSelect.value : state.selectedLanguage;
+  }
+
+  /**
    * Interactive Document Q&A Chat Handler
    */
-  async function handleAskQuestion(questionText) {
+  async function handleAskQuestion(questionText, overrideLang = null) {
     if (!questionText || state.isAsking) return;
     state.isAsking = true;
+
+    const effectiveLanguage = detectQuestionLanguage(questionText, overrideLang);
 
     // 1. Append User Message Bubble
     appendChatBubble('user', questionText);
@@ -326,7 +274,7 @@
         body: JSON.stringify({
           question: questionText,
           documentText: doc.text,
-          language: state.selectedLanguage
+          language: effectiveLanguage
         })
       });
 
@@ -570,15 +518,14 @@
     el.btnUpdateExplanation?.addEventListener('click', updateExplanation);
 
     // Document Selector
-    el.docSelect?.addEventListener('change', async (e) => {
+    el.docSelect?.addEventListener('change', (e) => {
       state.selectedDocKey = e.target.value;
-      await loadDocumentTopics(state.selectedDocKey);
       updateExplanation();
     });
 
-    // Topic Focus Selector
-    el.topicSelect?.addEventListener('change', (e) => {
-      state.selectedTopic = e.target.value;
+    // Language Selector
+    el.langSelect?.addEventListener('change', (e) => {
+      state.selectedLanguage = e.target.value;
       updateExplanation();
     });
 
@@ -593,7 +540,8 @@
     el.quickChips?.forEach(chip => {
       chip.addEventListener('click', (e) => {
         const text = e.currentTarget.getAttribute('data-ask');
-        if (text) handleAskQuestion(text);
+        const chipLang = e.currentTarget.getAttribute('data-lang');
+        if (text) handleAskQuestion(text, chipLang);
       });
     });
 

@@ -31,8 +31,48 @@
     btn.setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`);
   }
 
+  function initMobileNav() {
+    const navLinks = document.querySelector('.nav-links');
+    const navActions = document.querySelector('.nav-actions');
+    if (!navLinks || !navActions || document.getElementById('mobile-nav-toggle')) return;
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.id = 'mobile-nav-toggle';
+    toggleBtn.className = 'mobile-nav-toggle';
+    toggleBtn.setAttribute('aria-label', 'Toggle Navigation Menu');
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.innerHTML = '☰';
+
+    navActions.appendChild(toggleBtn);
+
+    const closeMenu = () => {
+      navLinks.classList.remove('mobile-open');
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      toggleBtn.innerHTML = '☰';
+    };
+
+    toggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isOpen = navLinks.classList.toggle('mobile-open');
+      toggleBtn.setAttribute('aria-expanded', String(isOpen));
+      toggleBtn.innerHTML = isOpen ? '✕' : '☰';
+    });
+
+    navLinks.querySelectorAll('a').forEach(link => {
+      link.addEventListener('click', closeMenu);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!navLinks.contains(e.target) && e.target !== toggleBtn) {
+        closeMenu();
+      }
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     initTheme();
+    initMobileNav();
     const btn = document.getElementById('theme-toggle-btn');
     if (btn) {
       btn.addEventListener('click', toggleTheme);

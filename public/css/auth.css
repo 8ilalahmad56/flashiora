@@ -330,3 +330,31 @@
   border: 1px solid var(--success-border);
   color: var(--success);
 }
+
+@media (max-width: 520px) {
+  .auth-wrapper {
+    padding: 1.25rem 0.75rem;
+  }
+
+  .auth-card {
+    padding: 1.5rem 1.15rem;
+  }
+
+  .auth-title {
+    font-size: 1.45rem;
+  }
+
+  .auth-tab-btn {
+    padding: 0.55rem 0.65rem;
+    font-size: 0.88rem;
+  }
+
+  .form-options-row {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .social-buttons {
+    grid-template-columns: 1fr;
+  }
+}

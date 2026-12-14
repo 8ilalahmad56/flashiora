@@ -147,7 +147,10 @@
         }
       }
 
-      state.activeDeckId = state.decks[0]?.id || null;
+      const urlParams = new URLSearchParams(window.location.search);
+      const requestedDeckId = urlParams.get('deck') || localStorage.getItem(ACTIVE_DECK_KEY);
+      const hasRequestedDeck = requestedDeckId && state.decks.some(d => d.id === requestedDeckId);
+      state.activeDeckId = hasRequestedDeck ? requestedDeckId : (state.decks[0]?.id || null);
     } catch (e) {
       console.warn('Failed to load decks from Supabase:', e);
       if (el.supabaseCloudBadge) {
@@ -416,6 +419,7 @@
     }
 
     // 2. Populate Card Back Face
+    card.lastTypedAnswer = typedAnswer;
     card.lastEvaluation = evaluation;
     el.displayUserAnswer.textContent = `"${typedAnswer}"`;
     el.displayExpectedAnswer.textContent = card.expectedAnswer;
@@ -461,7 +465,10 @@
    */
   async function handleSm2Rating(qualityScore) {
     const card = state.activeCards[state.currentIndex];
-    if (!card) return;
+    if (!card || state.isSavingReview) return;
+
+    state.isSavingReview = true;
+    el.sm2ButtonsRow?.querySelectorAll('.btn-sm2').forEach(btn => { btn.disabled = true; });
 
     // Apply SM-2 algorithm update
     SM2Engine.applyReview(card, qualityScore);
@@ -473,7 +480,7 @@
       window.FlashioraTracker.logActivity('flashcard_review');
     }
 
-    // Persist to Supabase Cloud Database (flashcards & review_history tables)
+    // Persist to Supabase Cloud Database (flashcards, review_history & learning_progress)
     if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
       if (el.supabaseCloudBadge) {
         el.supabaseCloudBadge.textContent = '☁️ Saving review to Supabase...';
@@ -481,8 +488,9 @@
       try {
         await window.FlashioraSupabase.SM2Engine.saveCardReview({
           cardId: card.id,
+          userAnswer: card.lastTypedAnswer || '',
           qualityScore,
-          semanticScore: card.lastEvaluation?.score_percentage || null,
+          semanticScore: card.lastEvaluation?.score_percentage ?? null,
           grade: card.lastEvaluation?.grade || 'reviewed',
           feedback: card.lastEvaluation?.feedback || '',
           easinessFactor: card.easinessFactor,
@@ -491,6 +499,7 @@
           nextReviewDate: card.nextReviewDate
         });
 
+        localStorage.setItem('flashiora_last_sm2_sync', String(Date.now()));
         if (el.supabaseCloudBadge) {
           el.supabaseCloudBadge.textContent = '☁️ Progress Saved to Supabase ✅';
           el.supabaseCloudBadge.style.color = '#10b981';
@@ -498,19 +507,24 @@
       } catch (err) {
         console.warn('Could not persist SM-2 progress to Supabase:', err);
         if (el.supabaseCloudBadge) {
-          el.supabaseCloudBadge.textContent = '⚠️ Sign in to persist to Cloud';
+          el.supabaseCloudBadge.textContent = '⚠️ Cloud Save Error';
           el.supabaseCloudBadge.style.color = '#ef4444';
         }
+        alert(`⚠️ Review saved locally for this session, but could not sync to Supabase:\n${err.message || 'Please sign in again.'}`);
       }
     }
 
+    state.isSavingReview = false;
+    updateStatsDisplay();
+    populateDeckDropdown();
+
     // Move to next card
     if (state.activeFilter === 'due') {
-      // Re-filter due cards (this card is now scheduled for the future)
+      // Re-filter due cards (this card is now scheduled for its next review date)
       refreshActiveCards();
       renderCurrentCard();
     } else {
-      // In "All Cards" mode, advance to next index
+      // In "All Cards" mode, advance to next index or show completion
       if (state.currentIndex < state.activeCards.length - 1) {
         state.currentIndex++;
         renderCurrentCard();

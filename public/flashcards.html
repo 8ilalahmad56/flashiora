@@ -132,12 +132,12 @@
                 <!-- Interactive User Answer Box (Active Recall Enforced) -->
                 <div class="active-recall-section">
                   <label for="user-answer-input" class="active-recall-label">
-                    <span>✍️ Type your answer in your own words before flipping:</span>
+                    <span>✍️ Type your answer before flipping:</span>
                   </label>
                   <textarea 
                     id="user-answer-input" 
                     class="active-recall-textarea" 
-                    placeholder="Type your response here (Ctrl+Enter to check)..."
+                    placeholder="Type your answer (Ctrl+Enter to check)..."
                     rows="3"
                   ></textarea>
                 </div>
@@ -145,8 +145,8 @@
 
               <!-- Front Action Footer -->
               <div class="front-actions">
-                <span style="font-size: 0.85rem; color: var(--text-muted);">
-                  AI evaluates conceptual meaning (tolerates typos &amp; synonyms).
+                <span style="font-size: 0.82rem; color: var(--text-muted);">
+                  AI evaluates conceptual meaning.
                 </span>
                 <button id="btn-check-and-flip" class="btn btn-primary btn-lg">
                   <span>Check Answer &amp; Flip</span>
@@ -200,7 +200,7 @@
               <!-- SM-2 Spaced Repetition Rating Buttons -->
               <div class="sm2-rating-section">
                 <div class="sm2-rating-title">
-                  <span>SM-2 Memory Rating (Dynamic Review Intervals)</span>
+                  <span>SM-2 Memory Rating</span>
                   <span style="color: var(--primary);">Select Quality</span>
                 </div>
                 <div id="sm2-buttons-row" class="sm2-buttons-row">
@@ -233,9 +233,9 @@
         </div>
 
         <!-- Keyboard Shortcuts Indicator (Phase 7) -->
-        <div style="text-align: center; margin-top: 1rem;">
+        <div class="desktop-only-hint" style="text-align: center; margin-top: 1rem;">
           <span class="badge badge-secondary" style="font-size: 0.8rem; font-weight: 600;">
-            ⌨️ Keyboard Shortcuts: <strong>Space</strong> Flip Card | <strong>Ctrl+Enter</strong> Submit Answer | <strong>← / →</strong> Navigate
+            ⌨️ Shortcuts: <strong>Space</strong> Flip | <strong>Ctrl+Enter</strong> Check | <strong>← / →</strong> Navigate
           </span>
         </div>
 
