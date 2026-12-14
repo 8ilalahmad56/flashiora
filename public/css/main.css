@@ -136,17 +136,19 @@ a:hover {
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 1.75rem;
+  gap: 1rem;
   list-style: none;
 }
 
 .nav-link {
   font-weight: 500;
+  font-size: 0.94rem;
+  white-space: nowrap;
   color: var(--text-secondary);
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.48rem 0.7rem;
   border-radius: var(--radius-md);
   transition: all var(--transition-fast);
 }
@@ -317,6 +319,54 @@ a:hover {
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 1.25rem;
+}
+
+/* Uploaded Decks Shared Grid & Mobile-Safe Cards */
+.deck-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 1.25rem;
+}
+
+.deck-list > .card {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.deck-card-title {
+  margin-bottom: 0.4rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.deck-card-file {
+  font-size: 0.88rem;
+  margin-bottom: 1.25rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.deck-card-file code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  background: var(--bg-tertiary);
+}
+
+.deck-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.deck-card-actions .btn {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-title {

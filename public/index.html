@@ -114,53 +114,6 @@
       margin-bottom: 1.25rem;
     }
 
-    .deck-list {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-      gap: 1.25rem;
-    }
-
-    .deck-list > .card {
-      min-width: 0;
-      max-width: 100%;
-      overflow: hidden;
-    }
-
-    .deck-card-title {
-      margin-bottom: 0.4rem;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
-
-    .deck-card-file {
-      font-size: 0.88rem;
-      margin-bottom: 1.25rem;
-      color: var(--text-secondary);
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
-
-    .deck-card-file code {
-      white-space: normal;
-      overflow-wrap: anywhere;
-      word-break: break-all;
-      padding: 0.1rem 0.35rem;
-      border-radius: 4px;
-      background: var(--bg-tertiary);
-    }
-
-    .deck-card-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.5rem;
-      align-items: center;
-    }
-
-    .deck-card-actions .btn {
-      min-width: 0;
-      max-width: 100%;
-    }
-
     .due-schedule-card {
       background: var(--bg-card);
       border: 1px solid var(--border-color);
@@ -316,6 +269,7 @@
       <nav aria-label="Main Navigation">
         <ul class="nav-links">
           <li><a href="index.html" class="nav-link active">Dashboard</a></li>
+          <li><a href="decks.html" class="nav-link">Uploaded Decks</a></li>
           <li><a href="flashcards.html" class="nav-link">Flashcards</a></li>
           <li><a href="quiz.html" class="nav-link">AI Quiz</a></li>
           <li><a href="reader.html" class="nav-link">PDF Reader</a></li>
@@ -453,17 +407,6 @@
         </div>
       </section>
 
-      <!-- Section: User's Actual Uploaded Study Decks (No Hardcoded Dummy Cards) -->
-      <section aria-labelledby="decks-heading">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 0.75rem;">
-          <h2 id="decks-heading">Your Uploaded Decks</h2>
-          <button id="btn-create-deck-top" class="btn btn-outline btn-sm">+ Upload Notes</button>
-        </div>
-
-        <!-- Rendered dynamically from user uploads (No extra dummy cards) -->
-        <div id="user-decks-container" class="deck-list"></div>
-      </section>
-
     </div>
   </main>
 
@@ -486,22 +429,16 @@
   <script src="js/theme.js"></script>
   <script src="js/streak.js"></script>
   <script src="js/auth-guard.js"></script>
+  <script src="js/upload-helper.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', () => {
       const fileInput = document.getElementById('pdf-file-input');
       const browseBtn = document.getElementById('btn-browse-pdf');
       const dropzone = document.getElementById('pdf-dropzone');
-      const decksContainer = document.getElementById('user-decks-container');
-      const topCreateBtn = document.getElementById('btn-create-deck-top');
 
       // 1. Auth Gating for Uploading Files
       browseBtn?.addEventListener('click', () => {
         if (!FlashioraAuth.requireAuth('upload study documents')) return;
-        fileInput.click();
-      });
-
-      topCreateBtn?.addEventListener('click', () => {
-        if (!FlashioraAuth.requireAuth('create and upload study decks')) return;
         fileInput.click();
       });
 
@@ -530,127 +467,38 @@
         }
       });
 
-      // 2. Upload Handler
+      // 2. Upload Handler (Shared FlashioraUploader with direct backend fallback)
       async function handleFileUpload(file) {
         if (browseBtn) {
           browseBtn.disabled = true;
           browseBtn.innerHTML = '<span>Extracting & Analyzing PDF...</span><span class="spinner-inline">⏳</span>';
         }
 
-        const formData = new FormData();
-        formData.append('pdf', file);
-
         try {
-          const res = await fetch('/api/upload', {
-            method: 'POST',
-            body: formData
-          });
+          const { createdCardCount, fcErrorMsg } = await window.FlashioraUploader.uploadDocumentFile(file);
 
-          const data = await res.json();
-          if (data.success) {
-            const extracted = data.data || data;
-            const meta = extracted.metadata || extracted;
-            const extractedText = extracted.text || '';
-            const pageCount = meta.pages || 1;
-            const charCount = meta.charCount || extractedText.length || 0;
+          // Small delay to ensure the new deck is persisted before fetching metrics
+          await new Promise(res => setTimeout(res, 400));
+          await refreshDashboardData();
 
-            // Save deck to Supabase Cloud Database (Module C: SM2Engine)
-            let createdCardCount = 0;
-            if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
-              try {
-                const createdDeck = await window.FlashioraSupabase.SM2Engine.createDeck({
-                  title: file.name.replace(/\.[^/.]+$/, ""),
-                  subject: 'Uploaded Study Notes',
-                  description: `Uploaded from ${file.name} (${pageCount} pages, ${charCount} characters${meta.ocrUsed ? ', AI OCR extracted' : ''})`,
-                  sourceFileName: file.name,
-                  charCount,
-                  pageCount,
-                  rawText: extractedText
-                });
-
-                // Auto-generate initial flashcards from the uploaded document
-                let fcErrorMsg = '';
-                if (createdDeck && createdDeck.id && extractedText.trim().length > 20) {
-                  try {
-                    const fcRes = await fetch('/api/flashcards/generate', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        text: extractedText,
-                        title: createdDeck.title,
-                        count: 6
-                      })
-                    });
-                    const fcData = await fcRes.json().catch(() => ({}));
-                    if (fcRes.ok && fcData.success && Array.isArray(fcData.flashcards) && fcData.flashcards.length > 0) {
-                      for (const card of fcData.flashcards) {
-                        await window.FlashioraSupabase.SM2Engine.createFlashcard({
-                          deckId: createdDeck.id,
-                          question: card.question,
-                          expectedAnswer: card.expected_answer,
-                          hint: card.hint || ''
-                        });
-                        createdCardCount++;
-                      }
-                    } else {
-                      fcErrorMsg = fcData.error || `AI service returned HTTP ${fcRes.status}`;
-                    }
-                  } catch (fcErr) {
-                    console.warn('Auto flashcard generation failed:', fcErr);
-                    fcErrorMsg = fcErr?.message || 'Could not reach AI flashcard service.';
-                  }
-                }
-              } catch (cloudErr) {
-                console.error('Could not save uploaded deck to Supabase:', cloudErr);
-                const errMsg = cloudErr?.message || 'Cloud database error';
-                if (window.FlashioraNotify) {
-                  window.FlashioraNotify.notify({
-                    title: 'Cloud Save Failed ⚠️',
-                    message: `"${file.name}" was read, but could not be saved: ${errMsg}`,
-                    icon: '⚠️'
-                  });
-                }
-                alert(`⚠️ Could not save "${file.name}" to Supabase Cloud:\n${errMsg}\n\nPlease check your Supabase table permissions (RLS/GRANT) in SQL Editor.`);
-                return;
-              }
-            }
-
-            // Log activity in streak tracker
-            if (window.FlashioraTracker && typeof window.FlashioraTracker.logActivity === 'function') {
-              window.FlashioraTracker.logActivity('deck_upload');
-            }
-
-            // Trigger Notification
-            if (window.FlashioraNotify) {
-              window.FlashioraNotify.notify({
-                title: fcErrorMsg ? 'Document Saved (AI Pending) ⚠️' : 'Document Ready! 📁',
-                message: fcErrorMsg
-                  ? `"${file.name}" uploaded, but AI flashcard generation failed: ${fcErrorMsg}`
-                  : `"${file.name}" uploaded with ${createdCardCount} AI flashcards created!`,
-                link: 'flashcards.html',
-                icon: fcErrorMsg ? '⚠️' : '📁'
-              });
-            }
-
-            // Small delay to ensure the new deck is persisted before fetching
-            await new Promise(res => setTimeout(res, 500));
-            await refreshDashboardData();
-            if (fcErrorMsg) {
-              alert(`📄 "${file.name}" was extracted and saved to Supabase Cloud, but AI flashcard generation failed:\n\n${fcErrorMsg}\n\nYou can retry generating flashcards from the Flashcards page.`);
-            } else {
-              alert(`🎉 Success! "${file.name}" uploaded and synced to Supabase Cloud (${createdCardCount} AI flashcards created). You can now practice Active Recall Flashcards, AI Quiz, or PDF Reader on this document.`);
-            }
+          if (fcErrorMsg) {
+            alert(`📄 "${file.name}" was extracted and saved to Supabase Cloud, but AI flashcard generation failed:\n\n${fcErrorMsg}\n\nYou can view it under Uploaded Decks in the navbar.`);
           } else {
-            alert(`Upload failed: ${data.error}`);
+            alert(`🎉 Success! "${file.name}" uploaded and synced to Supabase Cloud (${createdCardCount} AI flashcards created). View it anytime under Uploaded Decks in the navbar.`);
           }
         } catch (err) {
-          console.error(err);
-          alert('Upload failed. Please ensure the Flashiora server is running.');
+          console.error('Upload error:', err);
+          if (!err?.isCloudSaveError) {
+            alert(err?.message || 'Upload failed. Please try again.');
+          } else {
+            alert(`⚠️ ${err.message}\n\nPlease check your Supabase table permissions (RLS/GRANT) in SQL Editor.`);
+          }
         } finally {
           if (browseBtn) {
             browseBtn.disabled = false;
             browseBtn.innerHTML = '<span>Choose PDF File</span>';
           }
+          if (fileInput) fileInput.value = '';
         }
       }
 
@@ -683,105 +531,6 @@
           .replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;')
           .replace(/'/g, '&#39;');
-      }
-
-      // 3. Render User Decks Dynamically from Supabase Cloud Database
-      async function renderUserDecks(prefetchedDecks = null, fetchError = null) {
-        if (prefetchedDecks === null && !fetchError) {
-          decksContainer.innerHTML = `
-            <div style="grid-column: 1 / -1; text-align: center; padding: 2rem; color: var(--text-secondary);">
-              <div class="spinner" style="margin: 0 auto 0.75rem; width: 28px; height: 28px; border: 3px solid rgba(99,102,241,0.2); border-top-color: var(--primary-color); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
-              <p>Fetching your study decks from Supabase Cloud Database...</p>
-            </div>
-          `;
-        }
-
-        let savedDecks = prefetchedDecks;
-        let errMsg = fetchError;
-
-        if (savedDecks === null && !errMsg) {
-          savedDecks = [];
-          try {
-            if (window.FlashioraSupabase && window.FlashioraSupabase.SM2Engine) {
-              savedDecks = await window.FlashioraSupabase.SM2Engine.getDecks();
-            }
-          } catch (err) {
-            console.warn('Could not fetch decks from Supabase:', err);
-            errMsg = err?.message || 'Could not load decks from Supabase Cloud.';
-          }
-        }
-
-        if (errMsg) {
-          decksContainer.innerHTML = `
-            <div style="grid-column: 1 / -1; background: rgba(239, 68, 68, 0.08); border: 1.5px solid rgba(239, 68, 68, 0.35); border-radius: var(--radius-xl); padding: 2rem; text-align: center;">
-              <span style="font-size: 2.5rem; display: block; margin-bottom: 0.5rem;">⚠️</span>
-              <h3 style="font-size: 1.15rem; margin-bottom: 0.4rem; color: #ef4444;">Cloud Database Error</h3>
-              <p style="color: var(--text-secondary); max-width: 560px; margin: 0 auto 1rem;">
-                ${escapeHtml(errMsg)}
-              </p>
-              <button class="btn btn-outline btn-sm" onclick="location.reload()">Retry</button>
-            </div>
-          `;
-          return;
-        }
-
-        if (!savedDecks || savedDecks.length === 0) {
-          decksContainer.innerHTML = `
-            <div style="grid-column: 1 / -1; background: var(--bg-card); border: 2px dashed var(--border-color); border-radius: var(--radius-xl); padding: 2rem 1.25rem; text-align: center;">
-              <span style="font-size: 2.5rem; display: block; margin-bottom: 0.5rem;">📁</span>
-              <h3 style="font-size: 1.15rem; margin-bottom: 0.4rem;">No Study Decks Yet</h3>
-              <p style="color: var(--text-muted); max-width: 420px; margin: 0 auto 1.25rem;">
-                Upload a PDF or notes above to create your first study deck.
-              </p>
-              <button class="btn btn-outline" onclick="document.getElementById('btn-browse-pdf').click()">
-                <span>Upload First Document</span>
-              </button>
-            </div>
-          `;
-          return;
-        }
-
-        const todayStr = getLocalYmd(0);
-        decksContainer.innerHTML = '';
-        savedDecks.forEach(deck => {
-          const cards = Array.isArray(deck.flashcards) ? deck.flashcards : [];
-          const cardCount = cards.length;
-          const dueCount = cards.filter(c => !c.next_review_date || c.next_review_date <= todayStr).length;
-          const cardEl = document.createElement('div');
-          cardEl.className = 'card';
-          cardEl.innerHTML = `
-            <div class="card-header">
-              <span class="badge badge-success">${escapeHtml(deck.subject || 'Active Document')}</span>
-              <span style="font-size: 0.85rem; color: var(--text-muted);">${cardCount} Cards · ${dueCount} Due</span>
-            </div>
-            <h3 class="deck-card-title">${escapeHtml(deck.title)}</h3>
-            <p class="deck-card-file">
-              ${deck.source_file_name ? `File: <code>${escapeHtml(deck.source_file_name)}</code>` : escapeHtml(deck.description || 'Custom Study Deck')}
-            </p>
-            <div class="deck-card-actions">
-              <a href="flashcards.html?deck=${encodeURIComponent(deck.id)}" class="btn btn-primary btn-sm" style="flex: 1 1 110px; text-align: center;">Study Cards</a>
-              <a href="quiz.html" class="btn btn-outline btn-sm" style="flex: 0 1 auto;">Take Quiz</a>
-              <button type="button" class="btn btn-outline btn-sm btn-delete-deck" title="Delete deck from Supabase" style="color: #ef4444; border-color: rgba(239,68,68,0.3); padding: 0.35rem 0.65rem;">
-                🗑️
-              </button>
-            </div>
-          `;
-
-          // Handle deck deletion
-          cardEl.querySelector('.btn-delete-deck')?.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (confirm(`Delete deck "${deck.title}" and all its flashcards from Supabase Cloud?`)) {
-              try {
-                await window.FlashioraSupabase.SM2Engine.deleteDeck(deck.id);
-                await refreshDashboardData();
-              } catch (err) {
-                alert('Failed to delete deck: ' + err.message);
-              }
-            }
-          });
-
-          decksContainer.appendChild(cardEl);
-        });
       }
 
       function renderDueScheduleSection(decks, todayStr, tomorrowStr) {
@@ -972,7 +721,6 @@
             console.warn('Dashboard decks fetch error:', err);
             fetchErr = err?.message || 'Could not load decks from Supabase Cloud.';
           }
-          await renderUserDecks(fetchErr ? [] : decks, fetchErr);
           await updateDashboardMetrics(fetchErr ? [] : decks);
         })().finally(() => {
           dashboardRefreshPromise = null;
