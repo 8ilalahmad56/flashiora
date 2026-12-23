@@ -6,34 +6,37 @@
    =================================================================== */
 
 :root {
-  /* Neutral Surfaces - Light Mode */
-  --bg-primary: #f8f8f6;
+  /* Neutral Surfaces - Crisp White & Subtle Mint Canvas */
+  --bg-primary: #f6faf7;
   --bg-secondary: #ffffff;
-  --bg-tertiary: #f1f1ed;
+  --bg-tertiary: #eef5f0;
   --bg-card: #ffffff;
-  --bg-card-hover: #fafaf8;
-  --bg-glass: rgba(255, 255, 255, 0.84);
+  --bg-card-hover: #fafdfb;
+  --bg-glass: rgba(255, 255, 255, 0.92);
 
   /* Hairline Borders */
-  --border-color: #e5e5df;
-  --border-strong: #d4d4cc;
-  --border-focus: #1f5e3b;
+  --border-color: #e1eae4;
+  --border-strong: #c9d9cf;
+  --border-focus: #1b5e3a;
 
   /* Ink Typography Colors */
-  --text-primary: #18191b;
-  --text-secondary: #52565e;
-  --text-muted: #7c818a;
+  --text-primary: #14201a;
+  --text-secondary: #4a5a52;
+  --text-muted: #728279;
   --text-inverse: #ffffff;
 
-  /* Unique Flashiora Brand Accent (Restrained Botanical Forest) */
-  --primary: #1f5e3b;
-  --primary-hover: #17492d;
-  --primary-light: #ebf3ee;
-  --primary-glow: rgba(31, 94, 59, 0.16);
+  /* Flashiora Brand Accent (Dark Forest Green + Mint Green) */
+  --primary: #1b5e3a;
+  --primary-hover: #14492d;
+  --primary-light: #e6f4ec;
+  --primary-glow: rgba(27, 94, 58, 0.16);
 
-  --secondary: #2f7d52;
-  --secondary-hover: #256542;
-  --secondary-light: #eff6f2;
+  --secondary: #2e8555;
+  --secondary-hover: #246c44;
+  --secondary-light: #ecf7f0;
+
+  /* Sidebar Width Token */
+  --sidebar-width: 248px;
 
   /* Restrained Supporting Accents (muted editorial tones) */
   --accent-purple: #5b5486;

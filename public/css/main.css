@@ -84,11 +84,9 @@ a:hover {
   padding: 1.75rem 0 3.5rem;
 }
 
-/* --- 4. Navigation Bar (Clean Editorial Top Bar) --- */
+/* --- 4. Navigation Bar (Desktop Left Sidebar + Mobile Top Bar) --- */
 .navbar {
-  background: var(--bg-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   position: sticky;
   top: 0;
@@ -101,6 +99,132 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   height: 3.9rem;
+}
+
+/* Desktop Left Sidebar Navigation (>= 960px) */
+@media (min-width: 960px) {
+  .navbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: var(--sidebar-width, 248px);
+    height: 100vh;
+    border-bottom: none;
+    border-right: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+    box-shadow: 2px 0 12px rgba(20, 32, 26, 0.025);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .navbar .nav-container {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    padding: 1.5rem 1rem 1.25rem;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 0.5rem;
+  }
+
+  .navbar .nav-brand {
+    padding: 0.35rem 0.65rem 1.15rem;
+    margin-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 1.22rem;
+  }
+
+  .navbar nav {
+    flex: 1;
+    width: 100%;
+    overflow-y: auto;
+    padding-top: 0.35rem;
+  }
+
+  .navbar .nav-links {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.3rem;
+    width: 100%;
+  }
+
+  .navbar .nav-link {
+    width: 100%;
+    padding: 0.68rem 0.9rem;
+    border-radius: var(--radius-md);
+    font-size: 0.92rem;
+    font-weight: 500;
+    position: relative;
+  }
+
+  .navbar .nav-link.active {
+    background-color: var(--primary-light);
+    color: var(--primary);
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--primary);
+  }
+
+  .navbar .nav-actions {
+    margin-top: auto;
+    padding-top: 0.95rem;
+    border-top: 1px solid var(--border-color);
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .navbar .user-profile-menu {
+    flex: 1 1 100%;
+    order: 3;
+    justify-content: flex-start;
+    padding: 0.45rem 0.65rem 0.45rem 0.45rem;
+    border-radius: var(--radius-md);
+    margin-top: 0.15rem;
+  }
+
+  .navbar .theme-toggle-btn,
+  .navbar .notifications-dropdown-wrapper {
+    flex: 1;
+    display: flex;
+  }
+
+  .navbar .notifications-bell-btn {
+    width: 100%;
+    height: 2.35rem;
+    border-radius: var(--radius-md);
+  }
+
+  .navbar .theme-toggle-btn {
+    height: 2.35rem;
+    border-radius: var(--radius-md);
+  }
+
+  .mobile-nav-toggle {
+    display: none !important;
+  }
+
+  .notifications-menu {
+    position: fixed !important;
+    left: calc(var(--sidebar-width, 248px) + 0.75rem) !important;
+    bottom: 1.25rem !important;
+    top: auto !important;
+    right: auto !important;
+  }
+
+  .main-content,
+  .footer {
+    margin-left: var(--sidebar-width, 248px);
+    width: calc(100% - var(--sidebar-width, 248px));
+  }
+
+  .main-content {
+    padding: 2rem 0 3.5rem;
+  }
 }
 
 .nav-brand {
@@ -502,7 +626,7 @@ a:hover {
 }
 
 /* --- 10. Responsive Utilities --- */
-@media (max-width: 860px) {
+@media (max-width: 959px) {
   .mobile-nav-toggle {
     display: inline-flex;
   }
