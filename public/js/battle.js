@@ -8,6 +8,14 @@
 (function () {
   'use strict';
 
+  const RENDER_API_BASE = 'https://flashiora-backend.onrender.com';
+
+  function getBattleApiBase() {
+    const h = window.location.hostname || '';
+    const isLocal = h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
+    return isLocal ? '' : RENDER_API_BASE;
+  }
+
   // Game & Connection State
   const state = {
     role: null,           // 'host' | 'guest'
@@ -17,7 +25,11 @@
     room: null,
     userDocs: {},
     isLoadingDocs: false,
+    opponentJoinedHandled: false,
+    battleStartedHandled: false,
     battleFinishedHandled: false,
+    lastRevealedRound: -1,
+    pollInterval: null,
     currentRound: 0,
     roundDuration: 15,    // seconds per question
     timerInterval: null,
@@ -111,11 +123,19 @@
   }
 
   /**
-   * Initialize Supabase Realtime Channels if configured in .env / /api/config
+   * Initialize Supabase Realtime client (reuse already-initialized FlashioraSupabase client first)
    */
   async function initSupabaseIfAvailable() {
+    if (window.FlashioraSupabase && typeof window.FlashioraSupabase.getClient === 'function') {
+      const existing = window.FlashioraSupabase.getClient();
+      if (existing) {
+        state.supabaseClient = existing;
+        console.log('⚡ Reusing FlashioraSupabase client for Battle Realtime.');
+        return;
+      }
+    }
     try {
-      const res = await fetch('/api/config');
+      const res = await fetch(`${getBattleApiBase()}/api/config`);
       if (res.ok) {
         const config = await res.json();
         if (config.supabaseUrl && config.supabaseAnonKey && 
@@ -126,19 +146,144 @@
         }
       }
     } catch (e) {
-      console.log('Using native Flashiora Realtime SSE Engine.');
+      console.log('Using native Flashiora Realtime SSE + polling engine.');
     }
   }
 
   /**
-   * Connect Realtime Channel (Supabase broadcast channel + Native SSE Fallback)
+   * Reconcile UI state directly from a server room snapshot (works even if SSE/WebSocket is blocked)
+   */
+  function syncFromRoomSnapshot(room) {
+    if (!room) return;
+    state.room = room;
+    if (Array.isArray(room.questions) && room.questions.length > 0) {
+      state.questions = room.questions;
+    }
+
+    // 1. Host notices Guest joined
+    if (state.role === 'host' && room.guest && !state.opponentJoinedHandled) {
+      onOpponentJoined({ guest: room.guest });
+    }
+
+    // 2. Battle started transition
+    if (room.status === 'in_progress' && !state.battleStartedHandled) {
+      onBattleStarted({
+        currentRound: room.currentRound || 0,
+        roundDuration: room.roundDuration || 15,
+        roundStartTime: room.roundStartTime,
+        questions: room.questions
+      });
+    }
+
+    // 3. Score updates
+    const hScore = room.host?.score ?? state.hostScore;
+    const gScore = room.guest?.score ?? state.guestScore;
+    if (state.battleStartedHandled && (hScore !== state.hostScore || gScore !== state.guestScore)) {
+      onScoreUpdated({
+        role: null,
+        hostScore: hScore,
+        guestScore: gScore,
+        pointsEarned: 0
+      });
+    }
+
+    // 4. Round reveal when both players submitted for current round
+    const subs = room.roundSubmissions || {};
+    const curSub = subs[state.currentRound];
+    const currentQ = state.questions[state.currentRound];
+    if (
+      state.battleStartedHandled &&
+      !state.battleFinishedHandled &&
+      currentQ &&
+      curSub &&
+      curSub.host !== undefined &&
+      curSub.guest !== undefined &&
+      state.lastRevealedRound < state.currentRound
+    ) {
+      onRoundRevealed({
+        roundIndex: state.currentRound,
+        correctIndex: currentQ.correctIndex,
+        explanation: currentQ.explanation,
+        submissions: curSub
+      });
+    }
+
+    // 5. Round advance
+    if (
+      state.battleStartedHandled &&
+      !state.battleFinishedHandled &&
+      room.status === 'in_progress' &&
+      typeof room.currentRound === 'number' &&
+      room.currentRound > state.currentRound
+    ) {
+      onRoundStarted({
+        currentRound: room.currentRound,
+        roundDuration: room.roundDuration || state.roundDuration,
+        roundStartTime: room.roundStartTime
+      });
+    }
+
+    // 6. Battle finished
+    if (room.status === 'finished' && !state.battleFinishedHandled) {
+      onBattleFinished({
+        winner: room.winner || (hScore > gScore ? 'host' : (gScore > hScore ? 'guest' : 'tie')),
+        hostScore: hScore,
+        guestScore: gScore,
+        hostId: room.host?.userId || null,
+        guestId: room.guest?.userId || null,
+        hostName: room.host?.name || 'Host',
+        guestName: room.guest?.name || 'Guest',
+        subject: room.subject,
+        deckId: room.deckId || null,
+        questions: room.questions || state.questions,
+        hostAnswers: room.host?.answers || [],
+        guestAnswers: room.guest?.answers || []
+      });
+    }
+  }
+
+  function stopRoomPolling() {
+    if (state.pollInterval) {
+      clearInterval(state.pollInterval);
+      state.pollInterval = null;
+    }
+  }
+
+  function startRoomPolling(roomCode) {
+    stopRoomPolling();
+    const apiBase = getBattleApiBase();
+    const pollOnce = async () => {
+      if (!roomCode || state.battleFinishedHandled) {
+        stopRoomPolling();
+        return;
+      }
+      try {
+        const res = await fetch(`${apiBase}/api/battle/state?code=${encodeURIComponent(roomCode)}`, {
+          cache: 'no-store'
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.success && data.room) {
+          syncFromRoomSnapshot(data.room);
+        }
+      } catch {}
+    };
+    pollOnce();
+    state.pollInterval = setInterval(pollOnce, 1200);
+  }
+
+  /**
+   * Connect Realtime Channel (Supabase broadcast + direct SSE + resilient polling fallback)
    */
   function connectRealtimeChannel(roomCode) {
     // 1. Supabase Realtime Broadcast Channel (if configured)
     if (state.supabaseClient) {
       try {
+        if (state.supabaseChannel) {
+          state.supabaseClient.removeChannel(state.supabaseChannel);
+        }
         state.supabaseChannel = state.supabaseClient.channel(`battle-${roomCode}`, {
-          config: { broadcast: { self: true } }
+          config: { broadcast: { self: false } }
         });
 
         state.supabaseChannel
@@ -155,63 +300,71 @@
             }
           });
       } catch (err) {
-        console.warn('Supabase Realtime subscription error, using native SSE engine.', err);
+        console.warn('Supabase Realtime subscription error, using SSE + polling.', err);
       }
     }
 
-    // 2. Native Server-Sent Events (SSE) Stream
+    // 2. Native Server-Sent Events (SSE) Stream (bypass Vercel proxy to avoid buffering)
     if (state.sseEventSource) {
       state.sseEventSource.close();
     }
 
-    state.sseEventSource = new EventSource(`/api/battle/events?code=${encodeURIComponent(roomCode)}`);
+    try {
+      const apiBase = getBattleApiBase();
+      state.sseEventSource = new EventSource(`${apiBase}/api/battle/events?code=${encodeURIComponent(roomCode)}`);
 
-    state.sseEventSource.addEventListener('connected', e => {
-      const data = JSON.parse(e.data);
-      console.log('Native SSE Realtime Channel Connected:', data);
-    });
+      state.sseEventSource.addEventListener('connected', e => {
+        const data = JSON.parse(e.data);
+        if (data?.room) syncFromRoomSnapshot(data.room);
+      });
 
-    state.sseEventSource.addEventListener('player_joined', e => {
-      const parsed = JSON.parse(e.data);
-      handleRemoteEvent('player_joined', parsed.data);
-    });
+      state.sseEventSource.addEventListener('player_joined', e => {
+        const parsed = JSON.parse(e.data);
+        handleRemoteEvent('player_joined', parsed.data);
+      });
 
-    state.sseEventSource.addEventListener('battle_started', e => {
-      const parsed = JSON.parse(e.data);
-      handleRemoteEvent('battle_started', parsed.data);
-    });
+      state.sseEventSource.addEventListener('battle_started', e => {
+        const parsed = JSON.parse(e.data);
+        handleRemoteEvent('battle_started', parsed.data);
+      });
 
-    state.sseEventSource.addEventListener('score_updated', e => {
-      const parsed = JSON.parse(e.data);
-      handleRemoteEvent('score_updated', parsed.data);
-    });
+      state.sseEventSource.addEventListener('score_updated', e => {
+        const parsed = JSON.parse(e.data);
+        handleRemoteEvent('score_updated', parsed.data);
+      });
 
-    state.sseEventSource.addEventListener('round_revealed', e => {
-      const parsed = JSON.parse(e.data);
-      handleRemoteEvent('round_revealed', parsed.data);
-    });
+      state.sseEventSource.addEventListener('round_revealed', e => {
+        const parsed = JSON.parse(e.data);
+        handleRemoteEvent('round_revealed', parsed.data);
+      });
 
-    state.sseEventSource.addEventListener('round_started', e => {
-      const parsed = JSON.parse(e.data);
-      handleRemoteEvent('round_started', parsed.data);
-    });
+      state.sseEventSource.addEventListener('round_started', e => {
+        const parsed = JSON.parse(e.data);
+        handleRemoteEvent('round_started', parsed.data);
+      });
 
-    state.sseEventSource.addEventListener('battle_finished', e => {
-      const parsed = JSON.parse(e.data);
-      handleRemoteEvent('battle_finished', parsed.data);
-    });
+      state.sseEventSource.addEventListener('battle_finished', e => {
+        const parsed = JSON.parse(e.data);
+        handleRemoteEvent('battle_finished', parsed.data);
+      });
 
-    state.sseEventSource.onerror = (err) => {
-      console.warn('SSE connection reconnecting...', err);
-    };
+      state.sseEventSource.onerror = () => {
+        // Polling fallback keeps game synchronized seamlessly
+      };
+    } catch (err) {
+      console.warn('SSE unavailable, relying on polling sync:', err);
+    }
+
+    // 3. Guaranteed polling fallback so Vercel/mobile networks never stall
+    startRoomPolling(roomCode);
   }
 
   /**
-   * Broadcast action to server and Supabase channel
+   * Broadcast action to server and apply returned room snapshot immediately
    */
   async function dispatchBattleAction(action, data = {}) {
     try {
-      const res = await fetch('/api/battle/action', {
+      const res = await fetch(`${getBattleApiBase()}/api/battle/action`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -222,16 +375,11 @@
         })
       });
 
-      // Also broadcast over Supabase Realtime if connected
-      if (state.supabaseChannel && state.isSupabaseConnected) {
-        state.supabaseChannel.send({
-          type: 'broadcast',
-          event: action,
-          payload: { role: state.role, data }
-        });
+      const result = await res.json().catch(() => null);
+      if (result && result.success && result.room) {
+        syncFromRoomSnapshot(result.room);
       }
-
-      return await res.json();
+      return result;
     } catch (err) {
       console.error('Failed to dispatch battle action:', action, err);
     }
@@ -377,7 +525,10 @@
 
     state.role = 'host';
     state.playerName = hostName;
+    state.opponentJoinedHandled = false;
+    state.battleStartedHandled = false;
     state.battleFinishedHandled = false;
+    state.lastRevealedRound = -1;
 
     try {
       el.btnGenerateRoom.disabled = true;
@@ -387,7 +538,7 @@
         ? await window.FlashioraSupabase.getUserId()
         : (authUser?.id || null);
 
-      const res = await fetch('/api/battle/create', {
+      const res = await fetch(`${getBattleApiBase()}/api/battle/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -459,7 +610,10 @@
     state.role = 'guest';
     state.playerName = guestName;
     state.roomCode = rawCode;
+    state.opponentJoinedHandled = false;
+    state.battleStartedHandled = false;
     state.battleFinishedHandled = false;
+    state.lastRevealedRound = -1;
 
     try {
       el.btnJoinRoom.disabled = true;
@@ -469,7 +623,7 @@
         ? await window.FlashioraSupabase.getUserId()
         : (authUser?.id || null);
 
-      const res = await fetch('/api/battle/join', {
+      const res = await fetch(`${getBattleApiBase()}/api/battle/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomCode: rawCode, guestName, guestId })
@@ -485,13 +639,17 @@
       // Connect Realtime Channel
       connectRealtimeChannel(state.roomCode);
 
-      // Show Waiting State for Guest or Trigger Start
+      // Show Waiting State for Guest and immediately trigger battle start
       el.btnJoinRoom.innerHTML = '<span>Connected! Launching Battle... ⚔️</span>';
-      
-      // Guest triggers start event
-      setTimeout(() => {
-        dispatchBattleAction('start');
-      }, 800);
+
+      setTimeout(async () => {
+        const startRes = await dispatchBattleAction('start');
+        if (startRes && startRes.success && startRes.room) {
+          syncFromRoomSnapshot(startRes.room);
+        } else if (!state.battleStartedHandled) {
+          alert(`Joined room ${state.roomCode}, but could not launch battle automatically. Ask the host to click Launch Battle.`);
+        }
+      }, 450);
 
     } catch (err) {
       alert(`Failed to join room: ${err.message}`);
@@ -504,6 +662,8 @@
    * Called when opponent enters the room code
    */
   function onOpponentJoined(payload) {
+    if (state.opponentJoinedHandled) return;
+    state.opponentJoinedHandled = true;
     const opponent = payload.guest || payload;
     state.opponentName = opponent.name || 'Friend';
 
@@ -533,6 +693,8 @@
    * Battle Starts: Both players enter Arena synchronously
    */
   function onBattleStarted(payload) {
+    if (state.battleStartedHandled) return;
+    state.battleStartedHandled = true;
     state.currentRound = payload.currentRound || 0;
     state.questions = payload.questions || state.questions;
     state.roundDuration = payload.roundDuration || 15;
@@ -754,6 +916,9 @@
    * Reveal Correct Answer & Remedial Explanation for Current Round
    */
   function onRoundRevealed(payload) {
+    const rIdx = typeof payload.roundIndex === 'number' ? payload.roundIndex : state.currentRound;
+    if (state.lastRevealedRound >= rIdx) return;
+    state.lastRevealedRound = rIdx;
     clearInterval(state.timerInterval);
 
     const { correctIndex, explanation, submissions } = payload;
@@ -791,6 +956,7 @@
    * Synchronized Step to Next Round
    */
   function onRoundStarted(payload) {
+    if (typeof payload.currentRound !== 'number' || payload.currentRound <= state.currentRound) return;
     state.currentRound = payload.currentRound;
     renderRoundQuestion(state.currentRound);
     startRoundTimer();
@@ -806,6 +972,7 @@
   function onBattleFinished(payload) {
     if (state.battleFinishedHandled) return;
     state.battleFinishedHandled = true;
+    stopRoomPolling();
     clearInterval(state.timerInterval);
 
     // Switch screen to Podium

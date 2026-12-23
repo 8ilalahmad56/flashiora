@@ -160,18 +160,28 @@ const BATTLE_QUESTION_BANKS = {
 
 function sanitizeRoomForClient(room) {
   if (!room) return null;
+  const hostScore = room.host ? room.host.score : 0;
+  const guestScore = room.guest ? room.guest.score : 0;
+  let winner = null;
+  if (room.status === 'finished') {
+    if (hostScore > guestScore) winner = 'host';
+    else if (guestScore > hostScore) winner = 'guest';
+    else winner = 'tie';
+  }
   return {
     code: room.code,
     subject: room.subject,
     deckId: room.deckId || null,
     status: room.status,
+    winner,
     host: room.host ? {
       name: room.host.name,
       userId: room.host.userId || null,
       score: room.host.score,
       ready: room.host.ready,
       connected: room.host.connected,
-      answersCount: room.host.answers.length
+      answersCount: room.host.answers.length,
+      answers: room.status === 'finished' ? room.host.answers : undefined
     } : null,
     guest: room.guest ? {
       name: room.guest.name,
@@ -179,11 +189,13 @@ function sanitizeRoomForClient(room) {
       score: room.guest.score,
       ready: room.guest.ready,
       connected: room.guest.connected,
-      answersCount: room.guest.answers.length
+      answersCount: room.guest.answers.length,
+      answers: room.status === 'finished' ? room.guest.answers : undefined
     } : null,
     currentRound: room.currentRound,
     roundDuration: room.roundDuration,
     roundStartTime: room.roundStartTime,
+    roundSubmissions: room.roundSubmissions || {},
     totalQuestions: room.questions.length,
     questions: room.questions
   };
