@@ -843,11 +843,28 @@
   init();
 
   // Export to Global
+  async function getAuthHeaders() {
+    const headers = {};
+    if (supabase) {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`;
+        if (session?.user?.id) headers['X-User-Id'] = session.user.id;
+      } catch {}
+    }
+    if (!headers['X-User-Id']) {
+      const local = window.FlashioraAuth?.getUser();
+      if (local?.id) headers['X-User-Id'] = local.id;
+    }
+    return headers;
+  }
+
   window.FlashioraSupabase = {
     init,
     onReady,
     getClient,
     getUserId,
+    getAuthHeaders,
     isReady: () => isReady && Boolean(supabase),
     Auth: AuthService,
     ExpOutput: ExpOutputService,

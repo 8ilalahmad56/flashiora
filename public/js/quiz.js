@@ -211,9 +211,12 @@
     }
 
     try {
+      const authHeaders = (window.FlashioraSupabase && typeof window.FlashioraSupabase.getAuthHeaders === 'function')
+        ? await window.FlashioraSupabase.getAuthHeaders()
+        : {};
       const res = await fetch('/api/quiz/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           text: textToProcess,
           count: count,

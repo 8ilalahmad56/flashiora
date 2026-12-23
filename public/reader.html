@@ -54,17 +54,8 @@
               <span id="doc-title-badge" class="badge badge-primary">No Document Selected</span>
             </div>
 
-            <!-- Action Bar (Speech, Copy & Supabase Cloud Save/History) -->
+            <!-- Action Bar -->
             <div class="doc-actions-row">
-              <button type="button" id="btn-save-cloud" class="action-btn-pill" title="Save this explanation to Supabase Cloud Database">
-                <span>💾 Save to Cloud</span>
-              </button>
-              <button type="button" id="btn-history-cloud" class="action-btn-pill" title="View previously saved explanations">
-                <span>📂 Saved History</span>
-              </button>
-              <button type="button" id="btn-speak-explanation" class="action-btn-pill" title="Read explanation aloud">
-                <span>🔊 Listen</span>
-              </button>
               <button type="button" id="btn-copy-explanation" class="action-btn-pill" title="Copy text to clipboard">
                 <span>📋 Copy</span>
               </button>
@@ -113,7 +104,6 @@
           <!-- Row 2: Quick Ask Prompts -->
           <div class="quick-chips-row">
             <button type="button" class="chip-btn" data-lang="en" data-ask="Summarize the main points of this document.">Key Summary 📝</button>
-            <button type="button" class="chip-btn" data-lang="ur" data-ask="Is document ko natural Roman Urdu mein asaan alfaaz mein samjhayein.">Roman Urdu Explanation 🌐</button>
             <button type="button" class="chip-btn" data-lang="en" data-ask="What are the most important exam concepts in this document?">Exam Concepts 🎯</button>
             <button type="button" class="chip-btn" data-lang="ur" data-ask="Is topic ke exam traps aur common galtiyan Roman Urdu mein samjhayein.">Exam Trap ⚠️</button>
           </div>
@@ -137,23 +127,6 @@
       </div>
     </div>
   </main>
-
-  <!-- Saved Explanations Modal (ExpOutput Supabase Integration) -->
-  <div id="saved-outputs-modal" class="modal-overlay" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 1000; align-items: center; justify-content: center; padding: 1.5rem;">
-    <div class="card" style="max-width: 650px; width: 100%; max-height: 80vh; display: flex; flex-direction: column; padding: 2rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
-        <h3 style="font-size: 1.35rem; display: flex; align-items: center; gap: 0.5rem;">
-          <span>☁️</span>
-          <span>Saved Explanations (Supabase Database)</span>
-        </h3>
-        <button id="btn-close-outputs-modal" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; color: var(--text-muted);">&times;</button>
-      </div>
-
-      <div id="saved-outputs-list" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 1rem; padding-right: 0.5rem;">
-        <p style="color: var(--text-muted); text-align: center; padding: 2rem 0;">Loading saved outputs from Supabase...</p>
-      </div>
-    </div>
-  </div>
 
   <!-- Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>

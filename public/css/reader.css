@@ -144,6 +144,40 @@
   color: #fff;
 }
 
+.ai-bubble-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--primary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.4rem;
+}
+
+.ai-bubble-content p {
+  margin: 0 0 0.55rem;
+}
+
+.ai-bubble-content p:last-child {
+  margin-bottom: 0;
+}
+
+.ai-formatted-heading {
+  font-size: 0.98rem;
+  margin: 0.75rem 0 0.35rem;
+  color: var(--text-primary);
+}
+
+.ai-formatted-list {
+  margin: 0.35rem 0 0.65rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.ai-formatted-list:last-child {
+  margin-bottom: 0;
+}
+
 /* Single ChatGPT-Style Docked Bottom Composer Box */
 .reader-bottom-composer {
   position: sticky;

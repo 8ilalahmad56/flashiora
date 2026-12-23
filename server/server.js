@@ -21,8 +21,18 @@ import dns from 'dns';
 import { fileURLToPath } from 'url';
 
 dns.setDefaultResultOrder('ipv4first');
-import { isGeminiConfigured } from './config/gemini.js';
+import { isGeminiConfigured, getKeyPoolStatus } from './config/gemini.js';
 import { parsePdfBuffer, isReadableDocumentText, normalizeExtractedText } from './services/pdfService.js';
+import {
+  PROMPT_VERSION,
+  hashBuffer,
+  hashText,
+  buildAiCacheKey,
+  getCachedFileRecord,
+  saveFileRecord,
+  getCachedAiContent,
+  saveAiContent
+} from './services/cacheService.js';
 import {
   calculateSM2,
   getSM2Previews,
@@ -270,7 +280,7 @@ const server = http.createServer(async (req, res) => {
   // CORS Headers
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-File-Name, X-User-Id');
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -355,6 +365,7 @@ const server = http.createServer(async (req, res) => {
       timestamp: new Date().toISOString(),
       configured: {
         geminiApiKey: isGeminiConfigured(),
+        geminiKeyPool: getKeyPoolStatus(),
         supabase: Boolean(SUPABASE_URL && !SUPABASE_URL.includes('your-project-id')),
         upstreamProxyFallback: !isGeminiConfigured() ? UPSTREAM_BACKEND_URL : null
       }
@@ -406,17 +417,44 @@ const server = http.createServer(async (req, res) => {
     sendJson(status, { success: false, code: 'AI_ERROR', error: message });
   }
 
-  // 2. PDF / Text Document Upload & Extraction
+  // 2. PDF / Text Document Upload & Extraction (with SHA-256 Deduplication & Caching)
   if (pathname === '/api/upload' && req.method === 'POST') {
     try {
       const contentType = req.headers['content-type'] || '';
+      const authHeader = req.headers['authorization'] || '';
+      const userId = req.headers['x-user-id'] || null;
       let extractedText = '';
       let metadata = {};
+      let fileHash = '';
+      let fileBufferForStorage = null;
+      let mimeType = 'application/pdf';
 
       if (contentType.includes('application/json')) {
         const body = await parseJsonBody(req);
         extractedText = normalizeExtractedText(body.text || '');
-        metadata = { fileName: body.fileName || 'Study Notes', charCount: extractedText.length, pages: 1 };
+        fileHash = hashText(extractedText);
+        mimeType = 'text/plain';
+        metadata = { fileName: body.fileName || 'Study Notes', charCount: extractedText.length, pages: 1, ocrUsed: false, fileHash };
+
+        const existingRec = await getCachedFileRecord({ userId: userId || body.userId || null, fileHash, authHeader });
+        if (existingRec && isReadableDocumentText(existingRec.extracted_text)) {
+          sendJson(200, {
+            success: true,
+            cached: true,
+            data: {
+              text: existingRec.extracted_text,
+              metadata: {
+                fileName: existingRec.file_name || metadata.fileName,
+                charCount: existingRec.char_count || existingRec.extracted_text.length,
+                pages: existingRec.page_count || 1,
+                ocrUsed: Boolean(existingRec.ocr_used),
+                fileHash,
+                storagePath: existingRec.storage_path || null
+              }
+            }
+          });
+          return;
+        }
       } else {
         const rawBuffer = await parseRawBuffer(req);
         const { fileBuffer, fileName } = contentType.includes('multipart/form-data')
@@ -428,7 +466,32 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
+        fileHash = hashBuffer(fileBuffer);
+        fileBufferForStorage = fileBuffer;
         const isPdf = fileName.toLowerCase().endsWith('.pdf') || fileBuffer.slice(0, 5).toString('ascii') === '%PDF-';
+        mimeType = isPdf ? 'application/pdf' : 'text/plain';
+
+        // Check SHA-256 cache BEFORE running PDF parser or Gemini OCR
+        const existingRec = await getCachedFileRecord({ userId, fileHash, authHeader });
+        if (existingRec && isReadableDocumentText(existingRec.extracted_text)) {
+          sendJson(200, {
+            success: true,
+            cached: true,
+            data: {
+              text: existingRec.extracted_text,
+              metadata: {
+                fileName: existingRec.file_name || fileName,
+                charCount: existingRec.char_count || existingRec.extracted_text.length,
+                pages: existingRec.page_count || 1,
+                ocrUsed: Boolean(existingRec.ocr_used),
+                fileHash,
+                storagePath: existingRec.storage_path || null
+              }
+            }
+          });
+          return;
+        }
+
         if (isPdf) {
           let parsedPages = 1;
           try {
@@ -458,11 +521,12 @@ const server = http.createServer(async (req, res) => {
             fileName,
             charCount: extractedText.length,
             pages: parsedPages,
-            ocrUsed
+            ocrUsed,
+            fileHash
           };
         } else {
           extractedText = normalizeExtractedText(fileBuffer.toString('utf-8'));
-          metadata = { fileName, charCount: extractedText.length, pages: 1, ocrUsed: false };
+          metadata = { fileName, charCount: extractedText.length, pages: 1, ocrUsed: false, fileHash };
         }
       }
 
@@ -475,8 +539,23 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      // Persist extracted text + original file in L1 + Supabase DB/Storage
+      const savedRec = await saveFileRecord({
+        userId,
+        fileHash,
+        fileName: metadata.fileName,
+        buffer: fileBufferForStorage,
+        mimeType,
+        pageCount: metadata.pages || 1,
+        extractedText,
+        ocrUsed: metadata.ocrUsed,
+        authHeader
+      });
+      if (savedRec?.storage_path) metadata.storagePath = savedRec.storage_path;
+
       sendJson(200, {
         success: true,
+        cached: false,
         data: {
           text: extractedText,
           metadata
@@ -488,33 +567,61 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 3. Dynamic MCQ Quiz Generation (Gemini AI)
+  // 3. Dynamic MCQ Quiz Generation (Gemini AI + L1/L2 Supabase Cache)
   if (pathname === '/api/quiz/generate' && req.method === 'POST') {
     try {
       const body = await parseJsonBody(req);
+      const authHeader = req.headers['authorization'] || '';
+      const userId = req.headers['x-user-id'] || body.userId || null;
       const text = body.text || '';
       const count = Math.max(1, Math.min(20, parseInt(body.count, 10) || 5));
       const difficulty = body.difficulty || 'medium';
+      const fileHash = body.fileHash || hashText(text);
+      const cacheKey = buildAiCacheKey({ userId: userId || 'anon', fileHash, contentType: 'quiz', settings: { count, difficulty } });
+
+      const cachedMcqs = await getCachedAiContent({ userId, cacheKey, authHeader });
+      if (Array.isArray(cachedMcqs) && cachedMcqs.length > 0) {
+        sendJson(200, { success: true, cached: true, count: cachedMcqs.length, questions: cachedMcqs });
+        return;
+      }
 
       const mcqs = await generateMCQs({ text, count, difficulty });
-      sendJson(200, { success: true, count: mcqs.length, questions: mcqs });
+      await saveAiContent({ userId, fileHash, contentType: 'quiz', cacheKey, settings: { count, difficulty }, promptVersion: PROMPT_VERSION, payload: mcqs, authHeader });
+      sendJson(200, { success: true, cached: false, count: mcqs.length, questions: mcqs });
     } catch (err) {
       sendAiError(err, 'Failed to generate quiz questions with Gemini AI.');
     }
     return;
   }
 
-  // 3b. Dynamic Flashcards Generation from Uploaded Document (Gemini AI)
+  // 3b. Dynamic Flashcards Generation from Uploaded Document (Gemini AI + L1/L2 Supabase Cache)
   if (pathname === '/api/flashcards/generate' && req.method === 'POST') {
     try {
       const body = await parseJsonBody(req);
+      const authHeader = req.headers['authorization'] || '';
+      const userId = req.headers['x-user-id'] || body.userId || null;
       const text = body.text || '';
       const title = body.title || 'Study Notes';
       const count = Math.max(1, Math.min(20, parseInt(body.count, 10) || 6));
       const existingQuestions = Array.isArray(body.existingQuestions) ? body.existingQuestions : [];
+      const fileHash = body.fileHash || hashText(text);
+      const cacheKey = existingQuestions.length === 0
+        ? buildAiCacheKey({ userId: userId || 'anon', fileHash, contentType: 'flashcards', settings: { count, title } })
+        : '';
+
+      if (cacheKey) {
+        const cachedCards = await getCachedAiContent({ userId, cacheKey, authHeader });
+        if (Array.isArray(cachedCards) && cachedCards.length > 0) {
+          sendJson(200, { success: true, cached: true, count: cachedCards.length, flashcards: cachedCards });
+          return;
+        }
+      }
 
       const cards = await generateFlashcards({ text, title, count, existingQuestions });
-      sendJson(200, { success: true, count: cards.length, flashcards: cards });
+      if (cacheKey) {
+        await saveAiContent({ userId, fileHash, contentType: 'flashcards', cacheKey, settings: { count, title }, promptVersion: PROMPT_VERSION, payload: cards, authHeader });
+      }
+      sendJson(200, { success: true, cached: false, count: cards.length, flashcards: cards });
     } catch (err) {
       sendAiError(err, 'Failed to generate flashcards with Gemini AI.');
     }
@@ -596,15 +703,34 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 7b. Multi-Language Document & Topic Explanation (Gemini AI)
+  // 7b. Multi-Language Document & Topic Explanation (Gemini AI + L1/L2 Supabase Cache)
   if (pathname === '/api/reader/explain' && req.method === 'POST') {
     try {
       const body = await parseJsonBody(req);
+      const authHeader = req.headers['authorization'] || '';
+      const userId = req.headers['x-user-id'] || body.userId || null;
       const { text = '', title = 'Study Notes', language = 'en', style = 'eli5', topic = '' } = body;
+      const fileHash = body.fileHash || hashText(text);
+      const cacheKey = buildAiCacheKey({ userId: userId || 'anon', fileHash, contentType: 'explanation', settings: { language, style, topic } });
+
+      const cachedHtml = await getCachedAiContent({ userId, cacheKey, authHeader });
+      if (typeof cachedHtml === 'string' && cachedHtml.length > 50) {
+        sendJson(200, {
+          success: true,
+          cached: true,
+          language: language === 'ur' ? 'Roman Urdu' : 'English',
+          style,
+          topic: topic || null,
+          htmlContent: cachedHtml
+        });
+        return;
+      }
 
       const htmlContent = await generateExplanation({ text, title, language, style, topic });
+      await saveAiContent({ userId, fileHash, contentType: 'explanation', cacheKey, settings: { language, style, topic }, promptVersion: PROMPT_VERSION, payload: htmlContent, authHeader });
       sendJson(200, {
         success: true,
+        cached: false,
         language: language === 'ur' ? 'Roman Urdu' : 'English',
         style,
         topic: topic || null,
@@ -616,16 +742,31 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 8. Live Document Q&A Chat (Gemini AI)
+  // 8. Live Document Q&A Chat (Gemini AI + L1/L2 Supabase Cache)
   if (pathname === '/api/reader/ask' && req.method === 'POST') {
     try {
       const body = await parseJsonBody(req);
+      const authHeader = req.headers['authorization'] || '';
+      const userId = req.headers['x-user-id'] || body.userId || null;
+      const question = String(body.question || '').trim();
+      const documentText = body.documentText || '';
+      const language = body.language || 'en';
+      const fileHash = body.fileHash || hashText(documentText);
+      const cacheKey = buildAiCacheKey({ userId: userId || 'anon', fileHash, contentType: 'qa', settings: { q: question.toLowerCase(), language } });
+
+      const cachedAnswer = await getCachedAiContent({ userId, cacheKey, authHeader });
+      if (typeof cachedAnswer === 'string' && cachedAnswer.length > 10) {
+        sendJson(200, { success: true, cached: true, answer: cachedAnswer });
+        return;
+      }
+
       const answer = await answerDocumentQuestion({
-        question: body.question || '',
-        documentText: body.documentText || '',
-        language: body.language || 'en'
+        question,
+        documentText,
+        language
       });
-      sendJson(200, { success: true, answer });
+      await saveAiContent({ userId, fileHash, contentType: 'qa', cacheKey, settings: { q: question.toLowerCase(), language }, promptVersion: PROMPT_VERSION, payload: answer, authHeader });
+      sendJson(200, { success: true, cached: false, answer });
     } catch (err) {
       sendAiError(err, 'Failed to answer your question from the document.');
     }
@@ -673,11 +814,18 @@ const server = http.createServer(async (req, res) => {
         }
 
         try {
-          const generated = await generateMCQs({
-            text: documentText,
-            count,
-            difficulty: 'medium'
-          });
+          const authHeader = req.headers['authorization'] || '';
+          const battleFileHash = body.fileHash || hashText(documentText);
+          const battleCacheKey = buildAiCacheKey({ userId: hostId || 'anon', fileHash: battleFileHash, contentType: 'battle_quiz', settings: { count, difficulty: 'medium' } });
+          let generated = await getCachedAiContent({ userId: hostId, cacheKey: battleCacheKey, authHeader });
+          if (!Array.isArray(generated) || generated.length === 0) {
+            generated = await generateMCQs({
+              text: documentText,
+              count,
+              difficulty: 'medium'
+            });
+            await saveAiContent({ userId: hostId, fileHash: battleFileHash, contentType: 'battle_quiz', cacheKey: battleCacheKey, settings: { count, difficulty: 'medium' }, promptVersion: PROMPT_VERSION, payload: generated, authHeader });
+          }
           questions = (generated || []).map((q, idx) => ({
             id: idx + 1,
             question: q.question,

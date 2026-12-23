@@ -56,8 +56,13 @@
     const formData = new FormData();
     formData.append('pdf', file);
 
+    const authHeaders = (window.FlashioraSupabase && typeof window.FlashioraSupabase.getAuthHeaders === 'function')
+      ? await window.FlashioraSupabase.getAuthHeaders()
+      : {};
+
     const { res, data } = await postWithBackendFallback('/api/upload', {
       method: 'POST',
+      headers: authHeaders,
       body: formData
     });
 
@@ -70,6 +75,7 @@
     const extractedText = extracted.text || '';
     const pageCount = meta.pages || 1;
     const charCount = meta.charCount || extractedText.length || 0;
+    const fileHash = meta.fileHash || '';
 
     let createdCardCount = 0;
     let fcErrorMsg = '';
@@ -105,11 +111,12 @@
         try {
           const { res: fcRes, data: fcData } = await postWithBackendFallback('/api/flashcards/generate', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
             body: JSON.stringify({
               text: extractedText,
               title: createdDeck.title,
-              count: 6
+              count: 6,
+              fileHash
             })
           });
 

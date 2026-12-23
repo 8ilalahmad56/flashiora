@@ -38,13 +38,6 @@
     el.chatMessages = document.getElementById('chat-messages');
 
     el.btnCopyText = document.getElementById('btn-copy-explanation');
-    el.btnSpeakText = document.getElementById('btn-speak-explanation');
-    el.btnSaveCloud = document.getElementById('btn-save-cloud');
-    el.btnHistoryCloud = document.getElementById('btn-history-cloud');
-    el.outputsModal = document.getElementById('saved-outputs-modal');
-    el.btnCloseOutputsModal = document.getElementById('btn-close-outputs-modal');
-    el.savedOutputsList = document.getElementById('saved-outputs-list');
-
     el.quickChips = document.querySelectorAll('.chip-btn');
   }
 
@@ -192,9 +185,12 @@
 
     let errorMsg = '';
     try {
+      const authHeaders = (window.FlashioraSupabase && typeof window.FlashioraSupabase.getAuthHeaders === 'function')
+        ? await window.FlashioraSupabase.getAuthHeaders()
+        : {};
       const response = await fetch('/api/reader/explain', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           text: doc.text,
           title: doc.title,
@@ -306,9 +302,12 @@
     let errorText = '';
 
     try {
+      const authHeaders = (window.FlashioraSupabase && typeof window.FlashioraSupabase.getAuthHeaders === 'function')
+        ? await window.FlashioraSupabase.getAuthHeaders()
+        : {};
       const res = await fetch('/api/reader/ask', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           question: questionText,
           documentText: doc.text,
@@ -340,6 +339,74 @@
     state.isAsking = false;
   }
 
+  /**
+   * Safely convert raw AI markdown (asterisks, bold headings, bullets, numbered lists)
+   * into clean, structured HTML with zero stray "*" characters.
+   */
+  function formatAiResponseHtml(rawText) {
+    let text = String(rawText || '').trim();
+    if (!text) return '';
+
+    // Escape HTML first to prevent XSS
+    text = text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    // Normalize inline markdown bullets like ": * **Heading:**" or ". * **Heading:**" into newlines
+    text = text
+      .replace(/\r\n/g, '\n')
+      .replace(/([:.;!?])\s+\*\s+(?=\*\*|[A-Z])/g, '$1\n* ')
+      .replace(/\s+\*\s+\*\*/g, '\n* **');
+
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    const blocks = [];
+    let currentList = null;
+
+    const formatInline = (s) => s
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+      .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+      .replace(/\*/g, '');
+
+    const flushList = () => {
+      if (currentList && currentList.items.length > 0) {
+        const tag = currentList.type;
+        blocks.push(`<${tag} class="ai-formatted-list">${currentList.items.map(i => `<li>${formatInline(i)}</li>`).join('')}</${tag}>`);
+      }
+      currentList = null;
+    };
+
+    for (const line of lines) {
+      const bulletMatch = line.match(/^[-*•]\s+(.*)$/);
+      const numMatch = line.match(/^\d+[.)]\s+(.*)$/);
+      const headingMatch = line.match(/^#{1,4}\s+(.*)$/);
+
+      if (bulletMatch) {
+        if (!currentList || currentList.type !== 'ul') {
+          flushList();
+          currentList = { type: 'ul', items: [] };
+        }
+        currentList.items.push(bulletMatch[1]);
+      } else if (numMatch) {
+        if (!currentList || currentList.type !== 'ol') {
+          flushList();
+          currentList = { type: 'ol', items: [] };
+        }
+        currentList.items.push(numMatch[1]);
+      } else if (headingMatch) {
+        flushList();
+        blocks.push(`<h4 class="ai-formatted-heading">${formatInline(headingMatch[1])}</h4>`);
+      } else {
+        flushList();
+        blocks.push(`<p>${formatInline(line)}</p>`);
+      }
+    }
+    flushList();
+
+    return blocks.join('');
+  }
+
   function appendChatBubble(sender, text) {
     if (el.chatThreadSection) {
       el.chatThreadSection.style.display = 'block';
@@ -348,7 +415,7 @@
     bubble.className = `chat-bubble ${sender}`;
 
     if (sender === 'ai') {
-      bubble.innerHTML = `<strong>Flashiora AI:</strong> ${text}`;
+      bubble.innerHTML = `<div class="ai-bubble-label">Flashiora AI</div><div class="ai-bubble-content">${formatAiResponseHtml(text)}</div>`;
     } else {
       bubble.textContent = text;
     }
