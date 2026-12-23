@@ -109,10 +109,7 @@
     selectedTopic: 'bio',
     selectedQuantity: 3,
     activeQuestions: [],
-    currentQIndex: 0,
     userAnswers: {}, // { [questionIndex]: selectedOptionIndex }
-    timerInterval: null,
-    timeLeft: 15,
     isGenerating: false,
     quizStartTime: null
   };
@@ -130,13 +127,10 @@
     el.btnStartQuiz = document.getElementById('btn-start-quiz');
 
     el.progressText = document.getElementById('quiz-progress-text');
-    el.timerDisplay = document.getElementById('quiz-timer-display');
-    el.timerBar = document.getElementById('quiz-timer-bar');
-    el.questionText = document.getElementById('quiz-question-text');
-    el.optionsContainer = document.getElementById('mcq-options-container');
-
-    el.btnPrevQ = document.getElementById('btn-prev-q');
-    el.btnNextQ = document.getElementById('btn-next-q');
+    el.activeTopicBadge = document.getElementById('quiz-active-topic-badge');
+    el.answeredBar = document.getElementById('quiz-answered-bar');
+    el.questionsList = document.getElementById('quiz-questions-list');
+    el.validationBanner = document.getElementById('quiz-validation-banner');
     el.btnSubmitQuiz = document.getElementById('btn-submit-quiz');
 
     // Result card elements
@@ -275,18 +269,20 @@
       alert(`⚠️ Could not generate quiz questions with Gemini AI:\n${lastQuizFetchError || 'Please check your connection and try again.'}`);
       return;
     }
-    state.currentQIndex = 0;
     state.userAnswers = {};
     state.quizStartTime = Date.now();
 
-    // Trigger notification: Quiz is ready!
+    const topicName = el.topicSelect?.options[el.topicSelect.selectedIndex]?.text || 'Study Notes';
+    if (el.activeTopicBadge) el.activeTopicBadge.textContent = topicName;
+
+    // Trigger notification once per quiz generation
     if (window.FlashioraNotify) {
-      const topicName = el.topicSelect?.options[el.topicSelect.selectedIndex]?.text || 'Study Notes';
       window.FlashioraNotify.notify({
         title: 'AI Quiz Ready! 📝',
         message: `Your ${state.activeQuestions.length}-question quiz on "${topicName}" is ready!`,
         link: 'quiz.html',
-        icon: '📝'
+        icon: '📝',
+        dedupeKey: `quiz_ready_${topic}_${state.activeQuestions.length}`
       });
     }
 
@@ -294,113 +290,139 @@
     el.btnStartQuiz.disabled = false;
     el.btnStartQuiz.innerHTML = '<span>Generate &amp; Start Quiz</span><span>🚀</span>';
 
-    // Switch View: Hide setup, show runner
+    // Switch View: Hide setup, show scrollable single-page runner
     el.setupSection.style.display = 'none';
     el.resultSection.style.display = 'none';
     el.runnerSection.style.display = 'flex';
+    if (el.validationBanner) {
+      el.validationBanner.style.display = 'none';
+      el.validationBanner.textContent = '';
+    }
 
-    renderQuestion(0);
-    startTimer();
+    renderAllQuestions();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  /**
-   * 15-Second Stepper Countdown Timer with visual progress bar
-   */
-  function startTimer() {
-    clearInterval(state.timerInterval);
-    state.timeLeft = 15;
-    updateTimerVisuals();
-
-    state.timerInterval = setInterval(() => {
-      state.timeLeft--;
-      updateTimerVisuals();
-
-      if (state.timeLeft <= 0) {
-        clearInterval(state.timerInterval);
-
-        // Auto-advance to next question if time runs out
-        if (state.currentQIndex < state.activeQuestions.length - 1) {
-          state.currentQIndex++;
-          renderQuestion(state.currentQIndex);
-          startTimer();
-        } else {
-          finishQuiz();
-        }
-      }
-    }, 1000);
-  }
-
-  function updateTimerVisuals() {
-    if (el.timerDisplay) el.timerDisplay.textContent = `${state.timeLeft}s`;
-
-    if (el.timerBar) {
-      const percentage = (state.timeLeft / 15) * 100;
-      el.timerBar.style.width = `${percentage}%`;
-
-      if (state.timeLeft <= 5) {
-        el.timerBar.classList.add('warning');
-      } else {
-        el.timerBar.classList.remove('warning');
-      }
+  function updateQuizProgress() {
+    const total = state.activeQuestions.length;
+    const answered = Object.keys(state.userAnswers).length;
+    if (el.progressText) {
+      el.progressText.textContent = `Answered ${answered} of ${total} Questions`;
+    }
+    if (el.answeredBar) {
+      const pct = total > 0 ? Math.round((answered / total) * 100) : 0;
+      el.answeredBar.style.width = `${pct}%`;
     }
   }
 
   /**
-   * Render Question & MCQ Options
+   * Render ALL quiz questions on one scrollable page
    */
-  function renderQuestion(index) {
-    const q = state.activeQuestions[index];
-    if (!q) return;
-
-    el.progressText.textContent = `Question ${index + 1} of ${state.activeQuestions.length}`;
-    el.questionText.textContent = q.question;
-
-    el.optionsContainer.innerHTML = '';
+  function renderAllQuestions() {
+    if (!el.questionsList) return;
+    el.questionsList.innerHTML = '';
     const letters = ['A', 'B', 'C', 'D'];
 
-    q.options.forEach((optText, optIdx) => {
-      const isChecked = state.userAnswers[index] === optIdx;
-      const li = document.createElement('li');
-      li.className = 'mcq-option-item';
-      li.innerHTML = `
-        <input 
-          type="radio" 
-          name="q_option" 
-          id="opt_${optIdx}" 
-          class="mcq-option-input" 
-          value="${optIdx}" 
-          ${isChecked ? 'checked' : ''}
-        >
-        <label for="opt_${optIdx}" class="mcq-option-label">
-          <span class="mcq-letter-badge">${letters[optIdx]}</span>
-          <span>${optText}</span>
-        </label>
+    state.activeQuestions.forEach((q, qIdx) => {
+      const card = document.createElement('div');
+      card.className = 'quiz-question-card';
+      card.id = `quiz-q-card-${qIdx}`;
+
+      const selectedOpt = state.userAnswers[qIdx];
+      const isAnswered = selectedOpt !== undefined;
+
+      const optionsHtml = q.options.map((optText, optIdx) => {
+        const inputId = `q_${qIdx}_opt_${optIdx}`;
+        const checkedAttr = selectedOpt === optIdx ? 'checked' : '';
+        return `
+          <li class="mcq-option-item">
+            <input
+              type="radio"
+              name="q_option_${qIdx}"
+              id="${inputId}"
+              class="mcq-option-input"
+              value="${optIdx}"
+              ${checkedAttr}
+            >
+            <label for="${inputId}" class="mcq-option-label">
+              <span class="mcq-letter-badge">${letters[optIdx]}</span>
+              <span>${optText}</span>
+            </label>
+          </li>
+        `;
+      }).join('');
+
+      card.innerHTML = `
+        <div class="quiz-q-top">
+          <span class="badge badge-primary">Question ${qIdx + 1} of ${state.activeQuestions.length}</span>
+          <span class="quiz-q-status ${isAnswered ? 'answered' : ''}" id="quiz-q-status-${qIdx}">
+            ${isAnswered ? 'Answered ✓' : 'Select an answer'}
+          </span>
+        </div>
+        <h2 class="question-prompt">${q.question}</h2>
+        <ul class="mcq-options-list">${optionsHtml}</ul>
       `;
 
-      li.querySelector('input').addEventListener('change', () => {
-        state.userAnswers[index] = optIdx;
+      card.querySelectorAll('.mcq-option-input').forEach(input => {
+        input.addEventListener('change', (e) => {
+          state.userAnswers[qIdx] = parseInt(e.target.value, 10);
+          card.classList.remove('unanswered-error');
+          const statusEl = document.getElementById(`quiz-q-status-${qIdx}`);
+          if (statusEl) {
+            statusEl.className = 'quiz-q-status answered';
+            statusEl.textContent = 'Answered ✓';
+          }
+          if (el.validationBanner && Object.keys(state.userAnswers).length === state.activeQuestions.length) {
+            el.validationBanner.style.display = 'none';
+          }
+          updateQuizProgress();
+        });
       });
 
-      el.optionsContainer.appendChild(li);
+      el.questionsList.appendChild(card);
     });
 
-    el.btnPrevQ.disabled = index === 0;
+    updateQuizProgress();
+  }
 
-    if (index === state.activeQuestions.length - 1) {
-      el.btnNextQ.style.display = 'none';
-      el.btnSubmitQuiz.style.display = 'inline-flex';
-    } else {
-      el.btnNextQ.style.display = 'inline-flex';
-      el.btnSubmitQuiz.style.display = 'none';
+  /**
+   * Validate all questions are answered before allowing submission
+   */
+  function handleSubmitQuiz() {
+    const missingIndices = [];
+    state.activeQuestions.forEach((_, idx) => {
+      const card = document.getElementById(`quiz-q-card-${idx}`);
+      const statusEl = document.getElementById(`quiz-q-status-${idx}`);
+      if (state.userAnswers[idx] === undefined) {
+        missingIndices.push(idx);
+        card?.classList.add('unanswered-error');
+        if (statusEl) {
+          statusEl.className = 'quiz-q-status missing';
+          statusEl.textContent = 'Required';
+        }
+      } else {
+        card?.classList.remove('unanswered-error');
+      }
+    });
+
+    if (missingIndices.length > 0) {
+      const missingNums = missingIndices.map(i => `Q${i + 1}`).join(', ');
+      if (el.validationBanner) {
+        el.validationBanner.style.display = 'block';
+        el.validationBanner.textContent = `⚠️ Please complete all quiz questions before submitting. Unanswered: ${missingNums}`;
+      }
+      const firstMissingCard = document.getElementById(`quiz-q-card-${missingIndices[0]}`);
+      firstMissingCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
     }
+
+    finishQuiz();
   }
 
   /**
    * Complete Quiz & Render Comprehensive Result Card
    */
   function finishQuiz() {
-    clearInterval(state.timerInterval);
-
     el.runnerSection.style.display = 'none';
     el.resultSection.style.display = 'flex';
 
@@ -450,7 +472,8 @@
         title: 'Quiz Finished! 🏆',
         message: `You scored ${correctCount}/${total} (${successRate}%). Result card saved!`,
         link: 'quiz.html',
-        icon: '🏆'
+        icon: '🏆',
+        dedupeKey: `quiz_finished_${state.quizStartTime || Date.now()}`
       });
     }
 
@@ -819,23 +842,8 @@
     // Start Quiz
     el.btnStartQuiz?.addEventListener('click', startQuiz);
 
-    // Stepper navigation
-    el.btnPrevQ?.addEventListener('click', () => {
-      if (state.currentQIndex > 0) {
-        state.currentQIndex--;
-        renderQuestion(state.currentQIndex);
-      }
-    });
-
-    el.btnNextQ?.addEventListener('click', () => {
-      if (state.currentQIndex < state.activeQuestions.length - 1) {
-        state.currentQIndex++;
-        renderQuestion(state.currentQIndex);
-        startTimer();
-      }
-    });
-
-    el.btnSubmitQuiz?.addEventListener('click', finishQuiz);
+    // Submit All Answers (blocks submission until all questions are answered)
+    el.btnSubmitQuiz?.addEventListener('click', handleSubmitQuiz);
 
     // Retake Quiz
     el.btnRetakeQuiz?.addEventListener('click', () => {
@@ -871,42 +879,6 @@
       const qIdx = parseInt(el.explainModal.getAttribute('data-active-q'), 10);
       if (!isNaN(qIdx)) {
         convertToFlashcard(qIdx, el.btnConvertToCard);
-      }
-    });
-
-    // Keyboard Shortcuts for Quiz Navigation (Phase 7)
-    document.addEventListener('keydown', (e) => {
-      if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
-
-      if (el.runnerSection && el.runnerSection.style.display !== 'none') {
-        const keyMap = {
-          '1': 0, 'a': 0, 'A': 0,
-          '2': 1, 'b': 1, 'B': 1,
-          '3': 2, 'c': 2, 'C': 2,
-          '4': 3, 'd': 3, 'D': 3
-        };
-
-        if (keyMap[e.key] !== undefined) {
-          e.preventDefault();
-          const targetRadio = document.getElementById(`opt_${keyMap[e.key]}`);
-          if (targetRadio) {
-            targetRadio.checked = true;
-            state.userAnswers[state.currentQIndex] = keyMap[e.key];
-            updateNavigationButtons();
-          }
-        } else if (e.key === 'Enter') {
-          e.preventDefault();
-          // If on last question, submit; otherwise go next
-          if (state.currentQIndex === state.activeQuestions.length - 1) {
-            if (el.btnSubmitQuiz && el.btnSubmitQuiz.style.display !== 'none') {
-              el.btnSubmitQuiz.click();
-            }
-          } else {
-            if (el.btnNextQ && el.btnNextQ.style.display !== 'none') {
-              el.btnNextQ.click();
-            }
-          }
-        }
       }
     });
   }

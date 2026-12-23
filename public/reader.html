@@ -42,121 +42,97 @@
     </div>
   </header>
 
-  <!-- Main Content -->
-  <main class="main-content">
+  <!-- Main Content: Full-Screen Explanation + ChatGPT-Style Bottom Box -->
+  <main class="main-content reader-main">
     <div class="container">
       <div class="reader-container">
-        
-        <!-- Controls Bar: Document Source & Language Pickers -->
-        <div class="reader-controls-card">
-          
-          <!-- Source Document -->
-          <div class="selector-group">
-            <label for="document-source-select" class="selector-label">
-              <span>📄</span>
-              <span>Document:</span>
-            </label>
-            <select id="document-source-select" class="custom-select">
-              <option value="">Loading your uploaded documents...</option>
-            </select>
-          </div>
 
-          <!-- Language Picker Dropdown -->
-          <div class="selector-group">
-            <label for="language-select" class="selector-label">
-              <span>🌐</span>
-              <span>Explain In:</span>
-            </label>
-            <select id="language-select" class="custom-select">
-              <option value="en" selected>English</option>
-              <option value="ur">Roman Urdu</option>
-            </select>
-          </div>
-
-          <!-- Trigger Button -->
-          <button id="btn-re-explain" class="btn btn-primary">
-            <span>Update Explanation</span>
-            <span>✨</span>
-          </button>
-        </div>
-
-        <!-- Split Layout: Document Reader & Interactive Q&A Chat -->
-        <div class="reader-split-layout">
-          
-          <!-- Left: Formatted Document Content -->
-          <article class="reader-document-pane">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; border-bottom: 1px solid var(--border-color); padding-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
-              <div style="display: flex; align-items: center; gap: 0.5rem;">
-                <span id="doc-title-badge" class="badge badge-primary">No Document Selected</span>
-              </div>
-
-              <!-- Action Bar (Speech, Copy & Supabase Cloud Save/History) -->
-              <div class="doc-actions-row">
-                <button type="button" id="btn-save-cloud" class="action-btn-pill" title="Save this explanation to Supabase Cloud Database">
-                  <span>💾 Save to Cloud</span>
-                </button>
-                <button type="button" id="btn-history-cloud" class="action-btn-pill" title="View previously saved explanations">
-                  <span>📂 Saved History</span>
-                </button>
-                <button type="button" id="btn-speak-explanation" class="action-btn-pill" title="Read explanation aloud">
-                  <span>🔊 Listen</span>
-                </button>
-                <button type="button" id="btn-copy-explanation" class="action-btn-pill" title="Copy text to clipboard">
-                  <span>📋 Copy</span>
-                </button>
-              </div>
+        <!-- Full-Width Explanation & Q&A Canvas -->
+        <article class="reader-document-pane">
+          <div class="reader-pane-header">
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <span id="doc-title-badge" class="badge badge-primary">No Document Selected</span>
             </div>
 
-            <!-- Content Area (Semantic HTML Rendered by AI) -->
-            <div id="explanation-content-area">
-              <!-- Rendered dynamically by reader.js -->
-            </div>
-          </article>
-
-          <!-- Right: Interactive Document Chat Pane (Live Q&A) -->
-          <aside class="reader-chat-pane">
-            <div class="chat-header">
-              <h3 style="font-size: 1.05rem; display: flex; align-items: center; gap: 0.5rem;">
-                <span>💬</span>
-                <span>Ask About This PDF</span>
-              </h3>
-              <span class="badge badge-success">AI Tutor Ready</span>
-            </div>
-
-            <!-- Quick Question Chips -->
-            <div class="quick-chips-container">
-              <span class="quick-chips-label">Quick Prompts:</span>
-              <div class="quick-chips-row">
-                <button type="button" class="chip-btn" data-lang="en" data-ask="Summarize the main points of this document.">Key Summary 📝</button>
-                <button type="button" class="chip-btn" data-lang="ur" data-ask="Is document ko natural Roman Urdu mein asaan alfaaz mein samjhayein.">Roman Urdu Explanation 🌐</button>
-                <button type="button" class="chip-btn" data-lang="en" data-ask="What are the most important exam concepts in this document?">Exam Concepts 🎯</button>
-                <button type="button" class="chip-btn" data-lang="ur" data-ask="Is topic ke exam traps aur common galtiyan Roman Urdu mein samjhayein.">Exam Trap ⚠️</button>
-              </div>
-            </div>
-
-            <!-- Messages Area -->
-            <div id="chat-messages" class="chat-messages-container">
-              <div class="chat-bubble ai">
-                Hi <span class="user-greeting-name">Scholar</span>! Ask anything about this document in <strong>English</strong> or <strong>Roman Urdu</strong>.
-              </div>
-            </div>
-
-            <!-- Input Bar -->
-            <form id="chat-form" class="chat-input-bar">
-              <input 
-                type="text" 
-                id="chat-input" 
-                class="chat-input-field" 
-                placeholder="Ask in English or Roman Urdu..." 
-                required
-              >
-              <button type="submit" class="btn btn-primary btn-sm">
-                <span>Send</span>
+            <!-- Action Bar (Speech, Copy & Supabase Cloud Save/History) -->
+            <div class="doc-actions-row">
+              <button type="button" id="btn-save-cloud" class="action-btn-pill" title="Save this explanation to Supabase Cloud Database">
+                <span>💾 Save to Cloud</span>
               </button>
-            </form>
-          </aside>
+              <button type="button" id="btn-history-cloud" class="action-btn-pill" title="View previously saved explanations">
+                <span>📂 Saved History</span>
+              </button>
+              <button type="button" id="btn-speak-explanation" class="action-btn-pill" title="Read explanation aloud">
+                <span>🔊 Listen</span>
+              </button>
+              <button type="button" id="btn-copy-explanation" class="action-btn-pill" title="Copy text to clipboard">
+                <span>📋 Copy</span>
+              </button>
+            </div>
+          </div>
 
-        </div>
+          <!-- Full-Screen Explanation Output -->
+          <div id="explanation-content-area">
+            <!-- Rendered dynamically by reader.js -->
+          </div>
+
+          <!-- Inline Ask-About-PDF Conversation Stream -->
+          <div id="chat-thread-section" class="reader-chat-thread" style="display: none;">
+            <div class="chat-thread-divider">
+              <span>💬 Ask About This PDF</span>
+            </div>
+            <div id="chat-messages" class="chat-messages-container"></div>
+          </div>
+        </article>
+
+        <!-- Single ChatGPT-Style Bottom Composer Box -->
+        <section class="reader-bottom-composer" aria-label="PDF Explainer Controls and Chat">
+          <!-- Row 1: Document, Language & Explain Button -->
+          <div class="composer-controls-row">
+            <div class="composer-field">
+              <label for="document-source-select" class="selector-label">📄 Document:</label>
+              <select id="document-source-select" class="custom-select">
+                <option value="">Loading your uploaded documents...</option>
+              </select>
+            </div>
+
+            <div class="composer-field composer-lang-field">
+              <label for="language-select" class="selector-label">🌐 Explain In:</label>
+              <select id="language-select" class="custom-select">
+                <option value="en" selected>English</option>
+                <option value="ur">Roman Urdu</option>
+              </select>
+            </div>
+
+            <button type="button" id="btn-re-explain" class="btn btn-primary composer-explain-btn">
+              <span>Explain PDF</span>
+              <span>✨</span>
+            </button>
+          </div>
+
+          <!-- Row 2: Quick Ask Prompts -->
+          <div class="quick-chips-row">
+            <button type="button" class="chip-btn" data-lang="en" data-ask="Summarize the main points of this document.">Key Summary 📝</button>
+            <button type="button" class="chip-btn" data-lang="ur" data-ask="Is document ko natural Roman Urdu mein asaan alfaaz mein samjhayein.">Roman Urdu Explanation 🌐</button>
+            <button type="button" class="chip-btn" data-lang="en" data-ask="What are the most important exam concepts in this document?">Exam Concepts 🎯</button>
+            <button type="button" class="chip-btn" data-lang="ur" data-ask="Is topic ke exam traps aur common galtiyan Roman Urdu mein samjhayein.">Exam Trap ⚠️</button>
+          </div>
+
+          <!-- Row 3: Ask About PDF Chat Input Bar -->
+          <form id="chat-form" class="chat-input-bar">
+            <input
+              type="text"
+              id="chat-input"
+              class="chat-input-field"
+              placeholder="Ask about this PDF in English or Roman Urdu..."
+              required
+            >
+            <button type="submit" class="btn btn-primary btn-sm composer-send-btn">
+              <span>Send</span>
+              <span>↑</span>
+            </button>
+          </form>
+        </section>
 
       </div>
     </div>

@@ -87,54 +87,34 @@
       </section>
 
       <!-- ==============================================================
-           VIEW 2: ACTIVE QUIZ RUNNER
+           VIEW 2: ACTIVE QUIZ RUNNER (ALL QUESTIONS ON ONE PAGE, NO TIMER)
            ============================================================== -->
       <section id="quiz-runner-section" class="quiz-container" style="display: none;">
         
-        <!-- Header: Stepper & 15-Second Timer -->
+        <!-- Header: Study Topic & Answered Progress -->
         <div class="quiz-header-card">
-          <div class="quiz-meta-row">
-            <div id="quiz-progress-text" class="quiz-counter">Question 1 of 3</div>
-            <div class="quiz-timer-badge">
-              <span>⏱️</span>
-              <span id="quiz-timer-display">15s</span>
-            </div>
+          <div class="quiz-meta-row" style="flex-wrap: wrap; gap: 0.65rem;">
+            <div id="quiz-progress-text" class="quiz-counter">Answered 0 of 3 Questions</div>
+            <span id="quiz-active-topic-badge" class="badge badge-primary">Study Notes</span>
           </div>
           <div class="timer-bar-track">
-            <div id="quiz-timer-bar" class="timer-bar-fill"></div>
+            <div id="quiz-answered-bar" class="answered-bar-fill" style="width: 0%;"></div>
           </div>
         </div>
 
-        <!-- Question Body Card -->
-        <div class="quiz-question-card">
-          <h2 id="quiz-question-text" class="question-prompt">
-            Loading question...
-          </h2>
-
-          <!-- MCQ Options List -->
-          <ul id="mcq-options-container" class="mcq-options-list">
-            <!-- Dynamically populated via quiz.js -->
-          </ul>
+        <!-- All Questions Rendered Vertically on One Scrollable Page -->
+        <div id="quiz-questions-list" class="quiz-questions-stack">
+          <!-- Dynamically populated via quiz.js -->
         </div>
 
-        <!-- Controls Row -->
-        <div class="quiz-controls-row">
-          <button id="btn-prev-q" class="btn btn-outline" disabled>
-            <span>← Previous</span>
-          </button>
-          <button id="btn-next-q" class="btn btn-primary">
-            <span>Next Question →</span>
-          </button>
-          <button id="btn-submit-quiz" class="btn btn-primary" style="display: none; background: var(--success); border-color: var(--success);">
+        <!-- Validation Notice if any question is unanswered -->
+        <div id="quiz-validation-banner" class="quiz-validation-banner" style="display: none;" role="alert"></div>
+
+        <!-- Submit Row -->
+        <div class="quiz-controls-row" style="justify-content: center;">
+          <button id="btn-submit-quiz" class="btn btn-primary btn-lg" style="width: 100%; max-width: 360px;">
             <span>Submit Quiz 🎉</span>
           </button>
-        </div>
-
-        <!-- Keyboard Shortcuts Indicator (Phase 7) -->
-        <div class="desktop-only-hint" style="text-align: center; margin-top: 1.25rem;">
-          <span class="badge badge-secondary" style="font-size: 0.8rem; font-weight: 600;">
-            ⌨️ Shortcuts: <strong>1-4</strong> or <strong>A-D</strong> select · <strong>Enter</strong> next
-          </span>
         </div>
       </section>
 

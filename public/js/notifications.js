@@ -9,7 +9,29 @@
   'use strict';
 
   const STORAGE_KEY = 'flashiora_notifications';
+  const DEDUPE_STORAGE_KEY = 'flashiora_notif_dedupe_v1';
   const MAX_NOTIFS = 25;
+  const DEFAULT_DEDUPE_MS = 5 * 60 * 1000;
+
+  function getDedupeMap() {
+    try {
+      const raw = sessionStorage.getItem(DEDUPE_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveDedupeMap(map) {
+    try {
+      const now = Date.now();
+      const pruned = {};
+      for (const [k, ts] of Object.entries(map)) {
+        if (now - ts < 30 * 60 * 1000) pruned[k] = ts;
+      }
+      sessionStorage.setItem(DEDUPE_STORAGE_KEY, JSON.stringify(pruned));
+    } catch {}
+  }
 
   const FlashioraNotify = {
     /**
@@ -37,13 +59,24 @@
     },
 
     /**
-     * Trigger a new notification
-     * @param {Object} opts { title, message, link, icon, type }
+     * Trigger a new notification once (deduplicated to prevent repeat spam)
+     * @param {Object} opts { title, message, link, icon, type, dedupeKey, cooldownMs }
      */
-    notify({ title = 'Notification', message = '', link = null, icon = '🔔', type = 'info' }) {
+    notify({ title = 'Notification', message = '', link = null, icon = '🔔', type = 'info', dedupeKey = null, cooldownMs = DEFAULT_DEDUPE_MS }) {
+      const key = dedupeKey || `${title}|${message}|${link || ''}`;
+      const now = Date.now();
+      const dedupeMap = getDedupeMap();
+      if (dedupeMap[key] && (now - dedupeMap[key]) < cooldownMs) {
+        return null;
+      }
+      dedupeMap[key] = now;
+      saveDedupeMap(dedupeMap);
+
       const notifs = this.getAll();
+      // Remove duplicate unread entry with same title+message so the dropdown stays clean
+      const filtered = notifs.filter(n => !(n.title === title && n.message === message));
       const newNotif = {
-        id: 'notif_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        id: 'notif_' + now + '_' + Math.floor(Math.random() * 1000),
         title,
         message,
         link,
@@ -54,18 +87,19 @@
         unread: true
       };
 
-      notifs.unshift(newNotif);
-      this.saveAll(notifs);
+      filtered.unshift(newNotif);
+      this.saveAll(filtered);
 
       // 1. Show interactive floating toast banner
       this.showToast(newNotif);
 
       // 2. Render dropdown if open
       this.renderList();
+      return newNotif;
     },
 
     /**
-     * Display floating toast banner
+     * Display floating toast banner (max 2 visible at once)
      */
     showToast(notif) {
       let toastContainer = document.getElementById('flashiora-toast-container');
@@ -74,6 +108,10 @@
         toastContainer.id = 'flashiora-toast-container';
         toastContainer.className = 'flashiora-toast-container';
         document.body.appendChild(toastContainer);
+      }
+
+      while (toastContainer.children.length >= 2) {
+        toastContainer.firstElementChild?.remove();
       }
 
       const toast = document.createElement('div');

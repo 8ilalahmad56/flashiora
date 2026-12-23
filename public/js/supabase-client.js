@@ -583,6 +583,37 @@
     },
 
     /**
+     * Batch-create multiple flashcards in one DB roundtrip
+     */
+    async createFlashcardsBatch(deckId, cards) {
+      if (!Array.isArray(cards) || cards.length === 0) return [];
+      const client = assertClient();
+      const userId = await getUserId();
+      if (!userId) throw new Error('User must be signed in to create flashcards.');
+
+      const todayStr = getLocalDateString();
+      const rows = cards.map(c => ({
+        deck_id: deckId,
+        user_id: userId,
+        question: c.question,
+        expected_answer: c.expectedAnswer || c.expected_answer,
+        hint: c.hint || '',
+        easiness_factor: 2.50,
+        repetitions: 0,
+        interval_days: 0,
+        next_review_date: todayStr
+      }));
+
+      const { data, error } = await client
+        .from('flashcards')
+        .insert(rows)
+        .select();
+
+      if (error) throw error;
+      return data || [];
+    },
+
+    /**
      * Save SM-2 review progress update & sync learning_progress
      */
     async saveCardReview({ cardId, userAnswer = '', qualityScore, semanticScore, grade, feedback, easinessFactor, repetitions, intervalDays, nextReviewDate }) {

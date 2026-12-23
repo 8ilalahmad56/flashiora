@@ -344,6 +344,95 @@
   margin-bottom: 0.35rem;
 }
 
+/* Quantity Selector Buttons (Green Active Selection) */
+.quiz-quantity-grid .q-count-btn {
+  background: var(--bg-tertiary);
+  border: 1.5px solid var(--border-color);
+  color: var(--text-primary);
+  font-weight: 700;
+  border-radius: var(--radius-md);
+  transition: all var(--transition-fast);
+}
+
+.quiz-quantity-grid .q-count-btn:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.quiz-quantity-grid .q-count-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 4px 12px var(--primary-glow);
+}
+
+.quiz-quantity-grid .q-count-btn.active:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  color: #ffffff;
+}
+
+/* Scrollable Single-Page Questions Stack */
+.quiz-questions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+}
+
+.answered-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--primary), var(--secondary));
+  transition: width 0.25s ease;
+}
+
+.quiz-question-card.unanswered-error {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(224, 92, 75, 0.16);
+}
+
+.quiz-q-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.quiz-q-status {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.22rem 0.65rem;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  border: 1px solid var(--border-color);
+}
+
+.quiz-q-status.answered {
+  background: var(--success-bg);
+  color: var(--success);
+  border-color: var(--success-border);
+}
+
+.quiz-q-status.missing {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.quiz-validation-banner {
+  padding: 0.9rem 1.15rem;
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  border: 1.5px solid var(--danger-border);
+  color: var(--danger);
+  font-weight: 600;
+  font-size: 0.92rem;
+  text-align: center;
+}
+
 /* Modern Study Topic Select Field */
 .quiz-select-wrapper {
   position: relative;

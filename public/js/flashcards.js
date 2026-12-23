@@ -24,6 +24,7 @@
     currentIndex: 0,
     selectedCardCount: 3, // how many cards to study this session
     isGrading: false,
+    isGeneratingCards: false,
     sessionRated: {}, // tracks which cards have been SM-2 rated this session
     sessionStats: {
       reviewedCount: 0,
@@ -186,21 +187,94 @@
     // Limit to selectedCardCount
     state.activeCards = pool.slice(0, state.selectedCardCount);
 
-    // Warn if fewer cards available than requested
-    if (pool.length > 0 && pool.length < state.selectedCardCount) {
-      const shortfall = state.selectedCardCount - pool.length;
-      if (window.FlashioraNotify) {
-        window.FlashioraNotify.notify({
-          title: `Only ${pool.length} cards available`,
-          message: `This deck has ${pool.length} cards but you selected ${state.selectedCardCount}. Generate more flashcards from the Dashboard to study ${state.selectedCardCount} cards.`,
-          icon: 'ℹ️'
-        });
-      }
-    }
-
     // Reset index if out of bounds
     if (state.currentIndex >= state.activeCards.length) {
       state.currentIndex = Math.max(0, state.activeCards.length - 1);
+    }
+  }
+
+  /**
+   * Generate additional unique AI flashcards on-demand when user selects 10 or 20
+   * and the active deck currently has fewer cards stored in Supabase.
+   */
+  async function ensureCardsForCount(requestedCount) {
+    const deck = getActiveDeck();
+    if (!deck || state.isGeneratingCards) return;
+
+    const currentTotal = Array.isArray(deck.cards) ? deck.cards.length : 0;
+    const needed = requestedCount - currentTotal;
+    const sourceText = (deck.rawText && deck.rawText.trim()) ? deck.rawText.trim() : '';
+
+    if (needed <= 0 || sourceText.length < 30) return;
+
+    state.isGeneratingCards = true;
+    el.qCountBtns?.forEach(b => { b.disabled = true; });
+    if (el.cardCounter) {
+      el.cardCounter.textContent = `Generating ${requestedCount} cards...`;
+    }
+    if (el.cardQuestionText) {
+      el.cardQuestionText.textContent = `Generating ${needed} more flashcards from "${deck.title}" to reach ${requestedCount} cards... ⏳`;
+    }
+    if (el.btnCheckAndFlip) el.btnCheckAndFlip.disabled = true;
+
+    try {
+      const existingQuestions = deck.cards.map(c => c.question);
+      const res = await fetch('/api/flashcards/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: sourceText,
+          title: deck.title,
+          count: Math.min(20, needed + 3),
+          existingQuestions
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && Array.isArray(data.flashcards) && data.flashcards.length > 0) {
+        const toAdd = data.flashcards.slice(0, needed);
+        const sm2Svc = window.FlashioraSupabase?.SM2Engine;
+        let savedRows = [];
+        if (sm2Svc && typeof sm2Svc.createFlashcardsBatch === 'function') {
+          try {
+            savedRows = await sm2Svc.createFlashcardsBatch(deck.id, toAdd);
+          } catch (batchErr) {
+            console.warn('Batch insert failed, falling back to single inserts:', batchErr);
+            savedRows = [];
+          }
+        }
+        for (let i = 0; i < toAdd.length; i++) {
+          const c = toAdd[i];
+          let saved = savedRows[i] || null;
+          if (!saved && sm2Svc && typeof sm2Svc.createFlashcard === 'function') {
+            saved = await sm2Svc.createFlashcard({
+              deckId: deck.id,
+              question: c.question,
+              expectedAnswer: c.expected_answer,
+              hint: c.hint || ''
+            });
+          }
+          deck.cards.push({
+            id: saved?.id || ('local_' + Date.now() + '_' + i + '_' + Math.random()),
+            deckId: deck.id,
+            question: c.question,
+            expectedAnswer: c.expected_answer,
+            hint: c.hint || '',
+            easinessFactor: 2.5,
+            repetitions: 0,
+            intervalDays: 0,
+            nextReviewDate: SM2Engine.getTodayString(),
+            lastReviewedDate: null
+          });
+        }
+      } else if (!res.ok) {
+        console.warn('Could not top up flashcards:', data.error);
+      }
+    } catch (err) {
+      console.warn('Error topping up flashcards for count:', err);
+    } finally {
+      state.isGeneratingCards = false;
+      el.qCountBtns?.forEach(b => { b.disabled = false; });
+      if (el.btnCheckAndFlip) el.btnCheckAndFlip.disabled = false;
     }
   }
 
@@ -248,10 +322,11 @@
     const totalAvailable = state.activeFilter === 'due'
       ? SM2Engine.filterDueCards(deck.cards).length
       : deck.cards.length;
+    const canGenerateMore = Boolean(deck.rawText && deck.rawText.trim().length >= 30);
 
     el.qCountBtns.forEach(btn => {
       const count = parseInt(btn.getAttribute('data-count'), 10);
-      if (count > totalAvailable && totalAvailable > 0) {
+      if (!canGenerateMore && count > totalAvailable && totalAvailable > 0) {
         btn.title = `Only ${totalAvailable} cards available`;
         btn.style.opacity = '0.5';
       } else {
@@ -736,7 +811,8 @@
           title: 'Review Complete! 🎉',
           message: `You completed your study session for "${deck?.title || 'deck'}"!`,
           link: 'flashcards.html',
-          icon: '🎉'
+          icon: '🎉',
+          dedupeKey: `flashcards_complete_${deck?.id || 'default'}_${count}`
         });
       }
 
@@ -796,10 +872,19 @@
       }
     });
 
-    // Next card — only allowed AFTER SM-2 rating
-    el.btnNextCard?.addEventListener('click', () => {
+    // Next card — automatically uses AI-suggested SM-2 rating if card is evaluated & not yet rated manually
+    el.btnNextCard?.addEventListener('click', async () => {
+      if (state.isSavingReview || state.isGrading) return;
+      const currentCard = state.activeCards[state.currentIndex];
       if (!state.sessionRated[state.currentIndex]) {
-        alert('⚠️ Please flip the card and select your SM-2 Memory Rating before moving to the next card.');
+        if (currentCard?.lastEvaluation && currentCard.lastEvaluation.sm2_quality !== undefined) {
+          await handleSm2Rating(currentCard.lastEvaluation.sm2_quality);
+          return;
+        }
+        el.userAnswerInput?.focus();
+        el.studyCard?.classList.add('shake-error');
+        setTimeout(() => el.studyCard?.classList.remove('shake-error'), 600);
+        alert('⚠️ Please type your answer and click "Check Answer & Flip" before moving to the next card.');
         return;
       }
       if (state.currentIndex < state.activeCards.length - 1) {
@@ -808,25 +893,37 @@
       }
     });
 
-    // Done session button — only allowed after SM-2 rating on last card
-    el.btnDoneSession?.addEventListener('click', () => {
+    // Done session button — automatically applies AI-suggested SM-2 rating on last card if evaluated
+    el.btnDoneSession?.addEventListener('click', async () => {
+      if (state.isSavingReview || state.isGrading) return;
+      const currentCard = state.activeCards[state.currentIndex];
       if (!state.sessionRated[state.currentIndex]) {
-        alert('⚠️ Please flip the card and select your SM-2 Memory Rating before finishing the session!');
+        if (currentCard?.lastEvaluation && currentCard.lastEvaluation.sm2_quality !== undefined) {
+          await handleSm2Rating(currentCard.lastEvaluation.sm2_quality);
+          return;
+        }
+        el.userAnswerInput?.focus();
+        el.studyCard?.classList.add('shake-error');
+        setTimeout(() => el.studyCard?.classList.remove('shake-error'), 600);
+        alert('⚠️ Please type your answer and click "Check Answer & Flip" before finishing the session!');
         return;
       }
       showCompletionView();
     });
 
-    // Card count selector buttons
+    // Card count selector buttons (3, 5, 10, 20 — auto-generates additional cards from PDF if needed)
     el.qCountBtns?.forEach(btn => {
-      btn.addEventListener('click', function () {
+      btn.addEventListener('click', async function () {
+        if (state.isGeneratingCards) return;
         el.qCountBtns.forEach(b => b.classList.remove('active'));
         this.classList.add('active');
         state.selectedCardCount = parseInt(this.getAttribute('data-count'), 10);
         state.currentIndex = 0;
         state.sessionRated = {};
         state.sessionStats = { reviewedCount: 0, correctCount: 0, partialCount: 0, againCount: 0 };
+        await ensureCardsForCount(state.selectedCardCount);
         refreshActiveCards();
+        populateDeckDropdown();
         renderCurrentCard();
       });
     });

@@ -32,6 +32,7 @@
     el.docTitleBadge = document.getElementById('doc-title-badge');
     el.contentArea = document.getElementById('explanation-content-area');
 
+    el.chatThreadSection = document.getElementById('chat-thread-section');
     el.chatForm = document.getElementById('chat-form');
     el.chatInput = document.getElementById('chat-input');
     el.chatMessages = document.getElementById('chat-messages');
@@ -86,6 +87,42 @@
 
   function getActiveDoc() {
     return state.selectedDocKey ? DOCUMENTS[state.selectedDocKey] : null;
+  }
+
+  /**
+   * Show ready placeholder without automatically firing Gemini or spam notifications
+   */
+  function renderReadyState() {
+    const doc = getActiveDoc();
+    if (!doc) {
+      if (el.docTitleBadge) el.docTitleBadge.textContent = 'No Document Uploaded';
+      if (el.contentArea) {
+        el.contentArea.innerHTML = `
+          <div style="text-align: center; padding: 3rem 1.5rem;">
+            <span style="font-size: 3rem; display: block; margin-bottom: 0.75rem;">📄</span>
+            <h3 style="margin-bottom: 0.5rem;">No Uploaded Documents Yet</h3>
+            <p style="color: var(--text-muted); max-width: 460px; margin: 0 auto 1.5rem;">
+              Upload a PDF or study notes on the Dashboard first, then choose it below and click <strong>Explain PDF</strong>.
+            </p>
+            <a href="index.html" class="btn btn-primary">Upload Notes on Dashboard →</a>
+          </div>
+        `;
+      }
+      return;
+    }
+
+    if (el.docTitleBadge) el.docTitleBadge.textContent = doc.title;
+    if (el.contentArea) {
+      el.contentArea.innerHTML = `
+        <div style="text-align: center; padding: 3rem 1.25rem; max-width: 580px; margin: 0 auto;">
+          <span style="font-size: 2.75rem; display: block; margin-bottom: 0.75rem;">📖</span>
+          <h2 style="margin-bottom: 0.5rem;">${doc.title}</h2>
+          <p style="color: var(--text-secondary); margin-bottom: 0.75rem;">
+            Choose your language in the box below and click <strong>Explain PDF ✨</strong> whenever you are ready, or ask any question about this document.
+          </p>
+        </div>
+      `;
+    }
   }
 
   function renderExplanationError(errorMessage) {
@@ -185,7 +222,7 @@
   function finishExplanation(succeeded = true) {
     state.isExplaining = false;
     el.btnUpdateExplanation.disabled = false;
-    el.btnUpdateExplanation.innerHTML = '<span>Update Explanation</span><span>✨</span>';
+    el.btnUpdateExplanation.innerHTML = '<span>Explain PDF</span><span>✨</span>';
 
     if (!succeeded) return;
 
@@ -194,7 +231,7 @@
       window.FlashioraTracker.logActivity('reader_session');
     }
 
-    // Trigger Notification: Explanation Ready
+    // Trigger Notification once per doc/language explanation
     if (window.FlashioraNotify) {
       const doc = getActiveDoc();
       const langName = state.selectedLanguage === 'ur' ? 'Roman Urdu' : 'English';
@@ -202,7 +239,8 @@
         title: 'Explanation Ready! 📖',
         message: `Your explanation for "${doc?.title || 'Document'}" (${langName}) is ready to read!`,
         link: 'reader.html',
-        icon: '📖'
+        icon: '📖',
+        dedupeKey: `reader_explain_${state.selectedDocKey || 'doc'}_${state.selectedLanguage}`
       });
     }
   }
@@ -303,6 +341,9 @@
   }
 
   function appendChatBubble(sender, text) {
+    if (el.chatThreadSection) {
+      el.chatThreadSection.style.display = 'block';
+    }
     const bubble = document.createElement('div');
     bubble.className = `chat-bubble ${sender}`;
 
@@ -313,7 +354,7 @@
     }
 
     el.chatMessages.appendChild(bubble);
-    el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
+    bubble.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }
 
   /**
@@ -517,16 +558,17 @@
   function bindEvents() {
     el.btnUpdateExplanation?.addEventListener('click', updateExplanation);
 
-    // Document Selector
+    // Document Selector (updates ready view without auto-explaining)
     el.docSelect?.addEventListener('change', (e) => {
       state.selectedDocKey = e.target.value;
-      updateExplanation();
+      if (el.chatMessages) el.chatMessages.innerHTML = '';
+      if (el.chatThreadSection) el.chatThreadSection.style.display = 'none';
+      renderReadyState();
     });
 
-    // Language Selector
+    // Language Selector (updates selected language; user clicks Explain PDF to synthesize)
     el.langSelect?.addEventListener('change', (e) => {
       state.selectedLanguage = e.target.value;
-      updateExplanation();
     });
 
     // Chat form submit
@@ -562,24 +604,26 @@
     });
   }
 
-  // Initialize
+  // Initialize (load documents cleanly without auto-explaining)
   document.addEventListener('DOMContentLoaded', async () => {
     initElements();
     bindEvents();
     await loadUploadedDocuments();
-    updateExplanation();
+    renderReadyState();
 
     if (window.FlashioraSupabase && typeof window.FlashioraSupabase.onReady === 'function') {
       window.FlashioraSupabase.onReady(async () => {
         await loadUploadedDocuments();
-        updateExplanation();
+        if (!state.isExplaining && (!el.contentArea?.innerHTML || el.contentArea.innerHTML.includes('No Uploaded Documents') || el.contentArea.innerHTML.includes('Explain PDF ✨'))) {
+          renderReadyState();
+        }
       });
     }
   });
 
   window.addEventListener('flashiora:user-changed', async () => {
     await loadUploadedDocuments();
-    updateExplanation();
+    renderReadyState();
   });
 
   // Global Export

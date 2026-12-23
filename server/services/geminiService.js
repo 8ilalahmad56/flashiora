@@ -204,9 +204,10 @@ const FLASHCARD_SCHEMA = {
   }
 };
 
-function sanitizeFlashcards(rawCards, count) {
+function sanitizeFlashcards(rawCards, count, existingQuestions = []) {
   if (!Array.isArray(rawCards)) return [];
   const valid = [];
+  const existingClean = Array.isArray(existingQuestions) ? existingQuestions.filter(Boolean) : [];
 
   for (const item of rawCards) {
     if (!item || typeof item !== 'object') continue;
@@ -217,8 +218,9 @@ function sanitizeFlashcards(rawCards, count) {
 
     if (question.length < 8 || expectedAnswer.length < 12) continue;
 
-    // Deduplicate near-identical questions
-    const isDuplicate = valid.some(existing => jaccardSimilarity(existing.question, question) >= 0.72);
+    // Deduplicate against already stored deck questions and this batch
+    const dupExisting = existingClean.some(q => jaccardSimilarity(q, question) >= 0.65);
+    const isDuplicate = dupExisting || valid.some(existing => jaccardSimilarity(existing.question, question) >= 0.68);
     if (isDuplicate) continue;
 
     valid.push({
@@ -234,12 +236,15 @@ function sanitizeFlashcards(rawCards, count) {
   return valid;
 }
 
-export async function generateFlashcards({ text, title = 'Study Notes', count = 6 }) {
+export async function generateFlashcards({ text, title = 'Study Notes', count = 6, existingQuestions = [] }) {
   assertReadableInput(text, 'uploaded document');
   const requestedCount = Math.max(1, Math.min(20, parseInt(count, 10) || 6));
+  const cleanExisting = Array.isArray(existingQuestions)
+    ? existingQuestions.map(q => String(q || '').trim()).filter(Boolean).slice(0, 30)
+    : [];
   const contextText = selectRelevantContext(text, { maxChars: 14000 });
 
-  const cacheKey = makeCacheKey('flashcards', { title, count: requestedCount, contextText });
+  const cacheKey = makeCacheKey('flashcards', { title, count: requestedCount, existingCount: cleanExisting.length, contextText });
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
@@ -258,6 +263,10 @@ Your core job is PEDAGOGICAL SYNTHESIS — not text extraction:
 6. Ensure every flashcard covers a distinct concept — zero duplicates or repetitive phrasing.
 7. Keep answers concise (1 to 3 clear sentences) and include a short, helpful memory hint.`;
 
+  const avoidBlock = cleanExisting.length > 0
+    ? `\n\nIMPORTANT — Do NOT repeat or paraphrase any of these already-existing questions:\n${cleanExisting.map((q, i) => `${i + 1}. ${q}`).join('\n')}\nFocus on DIFFERENT angles, subtopics, examples, or application questions from the material.`
+    : '';
+
   const prompt = `Document Title: ${title}
 Required Flashcard Count: ${requestedCount}
 
@@ -266,7 +275,7 @@ Source Study Material:
 ${contextText}
 """
 
-Synthesize ${requestedCount} high-quality, non-duplicate active-recall flashcards covering the key concepts across this material.
+Synthesize ${requestedCount} high-quality, non-duplicate active-recall flashcards covering the key concepts across this material.${avoidBlock}
 Remember: demonstrate true understanding by explaining expected_answer in fresh, clear educational language grounded in the material — never copy PDF sentences directly.`;
 
   const rawResult = await callGemini({
@@ -277,7 +286,7 @@ Remember: demonstrate true understanding by explaining expected_answer in fresh,
     maxOutputTokens: 4096
   });
 
-  let cards = sanitizeFlashcards(rawResult, requestedCount);
+  let cards = sanitizeFlashcards(rawResult, requestedCount, cleanExisting);
 
   if (cards.length === 0) {
     throw new Error('Gemini did not return valid flashcards for this document. Please try again.');
@@ -310,7 +319,7 @@ ${contextText.slice(0, 7000)}
         temperature: 0.5,
         maxOutputTokens: 4096
       });
-      const refinedCards = sanitizeFlashcards(refined, requestedCount);
+      const refinedCards = sanitizeFlashcards(refined, requestedCount, cleanExisting);
       if (refinedCards.length >= Math.min(cards.length, 2)) {
         cards = refinedCards;
       }

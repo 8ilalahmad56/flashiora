@@ -17,7 +17,10 @@
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import dns from 'dns';
 import { fileURLToPath } from 'url';
+
+dns.setDefaultResultOrder('ipv4first');
 import { isGeminiConfigured } from './config/gemini.js';
 import { parsePdfBuffer, isReadableDocumentText, normalizeExtractedText } from './services/pdfService.js';
 import {
@@ -496,8 +499,9 @@ const server = http.createServer(async (req, res) => {
       const text = body.text || '';
       const title = body.title || 'Study Notes';
       const count = Math.max(1, Math.min(20, parseInt(body.count, 10) || 6));
+      const existingQuestions = Array.isArray(body.existingQuestions) ? body.existingQuestions : [];
 
-      const cards = await generateFlashcards({ text, title, count });
+      const cards = await generateFlashcards({ text, title, count, existingQuestions });
       sendJson(200, { success: true, count: cards.length, flashcards: cards });
     } catch (err) {
       sendAiError(err, 'Failed to generate flashcards with Gemini AI.');
