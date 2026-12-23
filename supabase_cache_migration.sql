@@ -89,15 +89,16 @@ CREATE POLICY "Users can delete own AI cache" ON public.ai_content_cache
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.document_files TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_content_cache TO authenticated;
 
--- Optional Supabase Storage Bucket for original PDF archiving:
--- INSERT INTO storage.buckets (id, name, public)
--- VALUES ('study-documents', 'study-documents', false)
--- ON CONFLICT (id) DO NOTHING;
---
--- CREATE POLICY "Users upload own study documents" ON storage.objects
---   FOR INSERT TO authenticated
---   WITH CHECK (bucket_id = 'study-documents' AND (storage.foldername(name))[1] = auth.uid()::text);
---
--- CREATE POLICY "Users read own study documents" ON storage.objects
---   FOR SELECT TO authenticated
---   USING (bucket_id = 'study-documents' AND (storage.foldername(name))[1] = auth.uid()::text);
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('study-documents', 'study-documents', false)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Users upload own study documents" ON storage.objects;
+CREATE POLICY "Users upload own study documents" ON storage.objects
+  FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'study-documents' AND (storage.foldername(name))[1] = auth.uid()::text);
+
+DROP POLICY IF EXISTS "Users read own study documents" ON storage.objects;
+CREATE POLICY "Users read own study documents" ON storage.objects
+  FOR SELECT TO authenticated
+  USING (bucket_id = 'study-documents' AND (storage.foldername(name))[1] = auth.uid()::text);

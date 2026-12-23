@@ -17,31 +17,41 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
  *   - GEMINI_API_KEY_1, GEMINI_API_KEY_2, ... (up to 20)
  * API keys stay strictly on the backend and are NEVER returned to clients.
  */
-function loadConfiguredApiKeys() {
+function collectAllRawKeysFromEnv() {
   const rawList = [];
 
   if (process.env.GEMINI_API_KEYS) {
-    const parts = String(process.env.GEMINI_API_KEYS)
-      .split(/[,;\s]+/)
-      .map(s => s.trim())
-      .filter(Boolean);
-    rawList.push(...parts);
+    rawList.push(...String(process.env.GEMINI_API_KEYS).split(/[,;\s]+/).map(s => s.trim()).filter(Boolean));
   }
-
   if (process.env.GEMINI_API_KEY) {
-    rawList.push(String(process.env.GEMINI_API_KEY).trim());
+    // Also allow comma-separated mixed keys inside the existing single GEMINI_API_KEY slot
+    rawList.push(...String(process.env.GEMINI_API_KEY).split(/[,;\s]+/).map(s => s.trim()).filter(Boolean));
   }
-
   for (let i = 1; i <= 20; i++) {
     const k = process.env[`GEMINI_API_KEY_${i}`];
     if (k) rawList.push(String(k).trim());
   }
 
-  // Deduplicate and filter placeholder values
+  return rawList;
+}
+
+function isGroqKey(key) {
+  return /^gsk_/i.test(key);
+}
+
+function isOpenRouterKey(key) {
+  return /^sk-or-/i.test(key);
+}
+
+function loadConfiguredApiKeys() {
+  const rawList = collectAllRawKeysFromEnv();
+
+  // Deduplicate, filter placeholders, and exclude Groq/OpenRouter keys routed elsewhere
   const seen = new Set();
   const valid = [];
   for (const key of rawList) {
     if (!key || key === 'your_gemini_api_key_here' || key.length < 15) continue;
+    if (isGroqKey(key) || isOpenRouterKey(key)) continue;
     if (seen.has(key)) continue;
     seen.add(key);
     valid.push(key);
@@ -105,7 +115,52 @@ export function getGeminiApiKey() {
 }
 
 export function isGeminiConfigured() {
-  return syncKeyPool().some(k => !k.invalid);
+  return syncKeyPool().some(k => !k.invalid) ||
+    loadProviderKeys('GROQ').length > 0 ||
+    loadProviderKeys('OPENROUTER').length > 0;
+}
+
+// ===================================================================
+// FALLBACK PROVIDERS (Groq & OpenRouter — Independent Quotas!)
+// ===================================================================
+function loadProviderKeys(prefix) {
+  const raw = [];
+  if (process.env[`${prefix}_API_KEYS`]) {
+    raw.push(...String(process.env[`${prefix}_API_KEYS`]).split(/[,;\s]+/).map(s => s.trim()).filter(Boolean));
+  }
+  if (process.env[`${prefix}_API_KEY`]) {
+    raw.push(String(process.env[`${prefix}_API_KEY`]).trim());
+  }
+  // Auto-detect Groq (gsk_...) & OpenRouter (sk-or-...) keys placed inside GEMINI_API_KEY(S)
+  for (const candidate of collectAllRawKeysFromEnv()) {
+    if (prefix === 'GROQ' && isGroqKey(candidate)) raw.push(candidate);
+    if (prefix === 'OPENROUTER' && isOpenRouterKey(candidate)) raw.push(candidate);
+  }
+  const seen = new Set();
+  return raw.filter(k => {
+    if (!k || k.length < 15 || k.startsWith('your_')) return false;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+const providerCursors = { GROQ: 0, OPENROUTER: 0 };
+const providerCooldowns = new Map(); // `${prefix}:${digest}` -> timestamp
+
+function makeKeyDigest(key) {
+  return crypto.createHash('sha256').update(key).digest('hex').slice(0, 8);
+}
+
+function getFallbackProviderStatus(prefix) {
+  const keys = loadProviderKeys(prefix);
+  const now = Date.now();
+  const cooling = keys.filter(k => (providerCooldowns.get(`${prefix}:${makeKeyDigest(k)}`) || 0) > now).length;
+  return {
+    totalKeys: keys.length,
+    healthyKeys: keys.length - cooling,
+    coolingKeys: cooling
+  };
 }
 
 /**
@@ -120,7 +175,11 @@ export function getKeyPoolStatus() {
     coolingKeys: pool.filter(k => !k.invalid && k.cooldownUntil > now).length,
     invalidKeys: pool.filter(k => k.invalid).length,
     totalRequests: pool.reduce((s, k) => s + k.requests, 0),
-    totalRateLimits: pool.reduce((s, k) => s + k.rateLimits, 0)
+    totalRateLimits: pool.reduce((s, k) => s + k.rateLimits, 0),
+    fallbackProviders: {
+      groq: getFallbackProviderStatus('GROQ'),
+      openrouter: getFallbackProviderStatus('OPENROUTER')
+    }
   };
 }
 
@@ -231,6 +290,115 @@ export function parseJsonResponse(rawText) {
   }
 }
 
+async function tryOpenAICompatibleProvider({
+  prefix,
+  endpoint,
+  defaultModel,
+  extraHeaders = {},
+  systemInstruction = '',
+  prompt = '',
+  responseSchema = null,
+  expectJson = false,
+  temperature = 0.4,
+  maxOutputTokens = 4096,
+  timeoutMs = 20000
+}) {
+  const keys = loadProviderKeys(prefix);
+  if (keys.length === 0) return { ok: false, error: null };
+
+  const model = (process.env[`${prefix}_MODEL`] || defaultModel).trim();
+  const useJson = Boolean(expectJson || responseSchema);
+  const now = Date.now();
+
+  let sys = systemInstruction || '';
+  if (useJson) {
+    const schemaHint = responseSchema
+      ? `\nReturn ONLY valid raw JSON strictly matching this schema:\n${JSON.stringify(responseSchema)}`
+      : '\nReturn ONLY valid raw JSON.';
+    sys = `${sys}${schemaHint}`.trim();
+  }
+
+  const messages = [];
+  if (sys) messages.push({ role: 'system', content: sys });
+  messages.push({ role: 'user', content: prompt });
+
+  const startIdx = (providerCursors[prefix] || 0) % keys.length;
+  providerCursors[prefix] = (startIdx + 1) % keys.length;
+
+  let lastError = null;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[(startIdx + i) % keys.length];
+    const cdKey = `${prefix}:${makeKeyDigest(key)}`;
+    if ((providerCooldowns.get(cdKey) || 0) > now) continue;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const payload = {
+        model,
+        messages,
+        temperature,
+        max_tokens: maxOutputTokens
+      };
+      if (useJson && !(responseSchema && responseSchema.type === 'ARRAY')) {
+        payload.response_format = { type: 'json_object' };
+      }
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+          ...extraHeaders
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      if (res.status === 401 || res.status === 403) {
+        providerCooldowns.set(cdKey, Date.now() + KEY_AUTH_INVALID_COOLDOWN_MS);
+        lastError = new Error(`${prefix} API key rejected [${res.status}]`);
+        continue;
+      }
+      if (res.status === 429) {
+        providerCooldowns.set(cdKey, Date.now() + KEY_RATE_LIMIT_COOLDOWN_MS);
+        lastError = new Error(`${prefix} rate limit [429]`);
+        continue;
+      }
+      if (!res.ok) {
+        const body = await res.text();
+        lastError = new Error(`${prefix} (${model}) error [${res.status}]: ${body.slice(0, 180)}`);
+        continue;
+      }
+
+      const data = await res.json();
+      const rawText = String(data?.choices?.[0]?.message?.content || '').trim();
+      if (!rawText) {
+        lastError = new Error(`${prefix} (${model}) returned empty output.`);
+        continue;
+      }
+
+      if (useJson) {
+        let parsed = parseJsonResponse(rawText);
+        if (responseSchema && responseSchema.type === 'ARRAY' && !Array.isArray(parsed) && parsed && typeof parsed === 'object') {
+          const firstArray = Object.values(parsed).find(v => Array.isArray(v));
+          if (firstArray) parsed = firstArray;
+        }
+        return { ok: true, value: parsed, provider: prefix };
+      }
+      return { ok: true, value: rawText, provider: prefix };
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err.name === 'AbortError'
+        ? new Error(`${prefix} request timed out after ${Math.round(timeoutMs / 1000)}s`)
+        : err;
+    }
+  }
+
+  return { ok: false, error: lastError };
+}
+
 async function executeGeminiCall({
   systemInstruction = '',
   prompt = '',
@@ -243,17 +411,17 @@ async function executeGeminiCall({
   disableThinking = true
 }) {
   const keys = getEligibleKeysInRotation();
-  if (keys.length === 0) {
-    throw new Error('No valid GEMINI_API_KEY / GEMINI_API_KEYS configured in server/.env or host environment variables.');
+  const isMultimodal = Array.isArray(parts) && parts.length > 0;
+  let lastError = null;
+
+  if (keys.length === 0 && !isMultimodal) {
+    lastError = new Error('No Gemini API keys configured; checking fallback AI providers.');
   }
 
   const useJson = Boolean(expectJson || responseSchema);
-  const contentParts = Array.isArray(parts) && parts.length > 0
-    ? parts
-    : [{ text: prompt }];
+  const contentParts = isMultimodal ? parts : [{ text: prompt }];
 
-  const models = getOrderedModels();
-  let lastError = null;
+  const models = keys.length > 0 ? getOrderedModels() : [];
 
   for (const modelInfo of models) {
     const model = modelInfo.name;
@@ -421,7 +589,44 @@ async function executeGeminiCall({
     }
   }
 
-  throw lastError || new Error('All Gemini models and API keys failed to respond.');
+  // Multi-provider fallback for text/JSON requests when Gemini hits limits or outages
+  if (!isMultimodal) {
+    const groqRes = await tryOpenAICompatibleProvider({
+      prefix: 'GROQ',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+      defaultModel: 'llama-3.3-70b-versatile',
+      systemInstruction,
+      prompt,
+      responseSchema,
+      expectJson,
+      temperature,
+      maxOutputTokens,
+      timeoutMs: Math.max(timeoutMs, 20000)
+    });
+    if (groqRes.ok) return groqRes.value;
+    if (groqRes.error) lastError = groqRes.error;
+
+    const orRes = await tryOpenAICompatibleProvider({
+      prefix: 'OPENROUTER',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      defaultModel: 'meta-llama/llama-3.3-70b-instruct:free',
+      extraHeaders: {
+        'HTTP-Referer': process.env.CLIENT_URL || 'https://server-theta-six-95.vercel.app',
+        'X-Title': 'Flashiora'
+      },
+      systemInstruction,
+      prompt,
+      responseSchema,
+      expectJson,
+      temperature,
+      maxOutputTokens,
+      timeoutMs: Math.max(timeoutMs, 22000)
+    });
+    if (orRes.ok) return orRes.value;
+    if (orRes.error) lastError = orRes.error;
+  }
+
+  throw lastError || new Error('All configured AI providers and API keys failed to respond.');
 }
 
 /**

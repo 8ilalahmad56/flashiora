@@ -645,12 +645,15 @@
       if (q) handleAskQuestion(q);
     });
 
-    // Quick Chips
+    // Quick Chips (always follow selected "Explain In" dropdown language)
     el.quickChips?.forEach(chip => {
       chip.addEventListener('click', (e) => {
-        const text = e.currentTarget.getAttribute('data-ask');
-        const chipLang = e.currentTarget.getAttribute('data-lang');
-        if (text) handleAskQuestion(text, chipLang);
+        const selectedLang = el.langSelect ? el.langSelect.value : state.selectedLanguage;
+        const btn = e.currentTarget;
+        const text = selectedLang === 'ur'
+          ? (btn.getAttribute('data-ask-ur') || btn.getAttribute('data-ask-en') || btn.getAttribute('data-ask'))
+          : (btn.getAttribute('data-ask-en') || btn.getAttribute('data-ask'));
+        if (text) handleAskQuestion(text, selectedLang);
       });
     });
 
