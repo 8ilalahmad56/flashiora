@@ -59,24 +59,24 @@
 .timer-bar-fill {
   height: 100%;
   width: 100%;
-  background: linear-gradient(90deg, var(--primary), var(--secondary));
+  background: var(--primary);
   transition: width 1s linear;
 }
 
 .timer-bar-fill.warning {
-  background: linear-gradient(90deg, var(--warning), var(--danger));
+  background: var(--warning);
 }
 
 /* Question Body Card */
 .quiz-question-card {
   background: var(--bg-card);
-  border: 1.5px solid var(--border-color);
+  border: 1px solid var(--border-color);
   border-radius: var(--radius-xl);
-  padding: 2.25rem;
-  box-shadow: var(--shadow-md);
+  padding: 2rem;
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 1.75rem;
+  gap: 1.5rem;
 }
 
 .question-prompt {
@@ -107,22 +107,21 @@
 .mcq-option-label {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: 1rem 1.25rem;
-  background: var(--bg-tertiary);
-  border: 1.5px solid var(--border-color);
-  border-radius: var(--radius-lg);
+  gap: 0.9rem;
+  padding: 0.9rem 1.15rem;
+  background: var(--bg-main);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
   cursor: pointer;
   font-weight: 500;
-  font-size: 1rem;
+  font-size: 0.96rem;
   color: var(--text-primary);
-  transition: all var(--transition-fast);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
 }
 
 .mcq-option-label:hover {
-  background: var(--bg-card-hover);
+  background: var(--bg-card);
   border-color: var(--primary);
-  transform: translateX(4px);
 }
 
 .mcq-letter-badge {
@@ -207,21 +206,20 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 5px;
-  background: linear-gradient(90deg, var(--success), var(--secondary), var(--primary));
+  height: 3px;
+  background: var(--primary);
 }
 
 .score-circle-metric {
-  width: 140px;
-  height: 140px;
+  width: 132px;
+  height: 132px;
   border-radius: var(--radius-full);
-  background: radial-gradient(circle, var(--bg-secondary) 60%, var(--primary-light) 100%);
-  border: 5px solid var(--primary);
+  background: var(--primary-light);
+  border: 4px solid var(--primary);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 24px var(--primary-glow);
 }
 
 .score-percentage {

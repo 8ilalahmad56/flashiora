@@ -19,21 +19,21 @@
 
 .setup-card {
   background: var(--bg-card);
-  border: 1.5px solid var(--border-color);
+  border: 1px solid var(--border-color);
   border-radius: var(--radius-xl);
-  padding: 2.25rem;
+  padding: 2rem;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 1.25rem;
-  box-shadow: var(--shadow-md);
-  transition: all var(--transition-normal);
+  gap: 1.15rem;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .setup-card:hover {
   border-color: var(--primary);
-  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
 /* ===================================================================
@@ -120,7 +120,7 @@
 
 .battle-input:focus {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.18);
+  box-shadow: 0 0 0 3px var(--primary-light);
   background: var(--bg-card);
 }
 
@@ -171,7 +171,7 @@
 
 .battle-select:focus {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.18);
+  box-shadow: 0 0 0 3px var(--primary-light);
 }
 
 /* Polished Room Code Input */
@@ -296,8 +296,8 @@
   flex-shrink: 0;
 }
 
-.host-avatar { background: linear-gradient(135deg, #4f46e5, #06b6d4); }
-.guest-avatar { background: linear-gradient(135deg, #ec4899, #f59e0b); }
+.host-avatar { background: var(--primary); }
+.guest-avatar { background: var(--text-primary); }
 
 .player-info h4 {
   font-size: 1.1rem;

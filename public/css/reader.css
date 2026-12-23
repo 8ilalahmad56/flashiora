@@ -62,8 +62,8 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius-xl);
   padding: 2rem 2.25rem;
-  box-shadow: var(--shadow-md);
-  line-height: 1.8;
+  box-shadow: var(--shadow-sm);
+  line-height: 1.75;
   min-height: 360px;
 }
 
@@ -184,10 +184,10 @@
   bottom: 0.75rem;
   z-index: 40;
   background: var(--bg-card);
-  border: 1.5px solid var(--border-color);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-lg);
-  padding: 0.85rem 1.1rem;
+  box-shadow: var(--shadow-md);
+  padding: 0.85rem 1.05rem;
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
